@@ -63,7 +63,7 @@ function T = cadence_recompute_medians(output_root, varargin)
         f = fullfile(files(k).folder, files(k).name);
         t0 = tic;
         m = cadence_parse_recording_name(f, o.LightsOnHour);
-        r = struct('ZT', m.ZT, 'ZT_folder', m.zt_folder, 'Experiment', m.experiment, 'Condition', m.condition, ...
+        r = struct('ZT', m.ZT, 'ZT_folder', m.zt_folder, 'Experiment', m.experiment, 'Condition', m.condition, 'Concentration_nM', m.concentration_nM, ...
                    'CL_ms', m.CL_ms, 'Tag', m.tag, 'Run', m.run, 'Rat', m.rat, 'Date', m.date, 'Clock', m.clock, ...
                    'Acquired', m.acquired, 'Acquired_camera', "", 'ZT_source', m.zt_source, ...
                    'Stim', m.stim, 'File', string([m.base '.mat']), 'Source', "", 'Metrics_file', string(f));
@@ -93,7 +93,7 @@ function T = cadence_recompute_medians(output_root, varargin)
             fn = fieldnames(v);
             for q = 1:numel(fn), r.(fn{q}) = v.(fn{q}); end
             cm = struct();
-            for q = {'ZT','Experiment','Condition','CL_ms','Tag','Run','Date','Clock','Acquired','Acquired_camera','File','Source','Metrics_file'}
+            for q = {'ZT','Experiment','Condition','Concentration_nM','CL_ms','Tag','Run','Date','Clock','Acquired','Acquired_camera','File','Source','Metrics_file'}
                 cm.(q{1}) = r.(q{1});
             end
             try

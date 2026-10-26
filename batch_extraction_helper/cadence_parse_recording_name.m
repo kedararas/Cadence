@@ -5,7 +5,7 @@ function meta = cadence_parse_recording_name(filepath, lights_on)
 %   meta = cadence_parse_recording_name(path, lights_on)   % lights-on hour, default 6
 %
 %   File name pattern (any piece may be missing; missing -> NaN / ""):
-%     <run>-Rat-R<rat>-<yyyymmdd>-<clock>-<Baseline|IP>-<CL>ms-<stim>v[-<tag>]
+%     <run>-Rat-R<rat>-<yyyymmdd>-<clock>-<Baseline|IP|0.5uMIP|VEH|...>-<CL>ms-<stim>v[-<tag>]
 %   The older underscore form is read too:
 %     <run>_<m>_<d>_<yyyy>_Rat_WH_[CT<n>_]<clock>_R<rat>_<IP|Baseline>_..._<CL>ms_<stim>v
 %   Folder pattern: <root>/ZT<n>[_anything]/R<n>/file
@@ -22,6 +22,11 @@ function meta = cadence_parse_recording_name(filepath, lights_on)
 %     zt_source         "folder" | "file name" | "clock (lights on HH:00)" | ""
 %     experiment        "R<n>" from the rat folder, else from the file name
 %     run, rat, date, clock, condition, CL_ms, stim, tag
+%     condition         "IP" | "OLDISO" | "VEH" | "Baseline" | "" from the tags
+%                       (see parse_condition below); a drug tag wins over a
+%                       baseline tag in the same name
+%     concentration_nM  drug concentration from the tag (0.5uMIP -> 500,
+%                       ISO100nM -> 100), NaN when the tag carries none
 %     clock_hour        the labelled clock as hours since midnight (NaN if none)
 %     acquired          labelled acquisition date and time, "yyyy-mm-dd HH:MM"
 %                       (date only, or "", when the label lacks a piece).  This
@@ -90,14 +95,8 @@ function meta = cadence_parse_recording_name(filepath, lights_on)
         meta.ZT = mod(meta.clock_hour - lights_on, 24);
         meta.zt_source = string(sprintf('clock (lights on %02d:00)', lights_on));
     end
-    if ~isempty(regexp(base, '[-_]IP(?:[-_]|$)', 'once'))
-        meta.condition = "IP";
-    elseif ~isempty(regexp(base, '[-_]Baseline(?:[-_]|$)', 'once', 'ignorecase'))
-        meta.condition = "Baseline";
-    else
-        meta.condition = "";
-    end
-    meta.CL_ms = tok(base, '[-_](\d+)ms');
+    [meta.condition, meta.concentration_nM] = parse_condition(base);
+    meta.CL_ms = tok(base, '[-_]\s*(\d+)ms');           % "_ 1500ms" occurs in some P3 names
     meta.stim  = tokstr(base, '[-_](\d+(?:\.\d+)?[vV])(?:[-_]|$)');
     t = regexp(base, '[-_]\d+(?:\.\d+)?[vV][-_](.+)$', 'tokens', 'once');
     if isempty(t), meta.tag = ""; else, meta.tag = string(t{1}); end
@@ -108,6 +107,43 @@ function meta = cadence_parse_recording_name(filepath, lights_on)
         meta.experiment = string(sprintf('R%d', meta.rat));
     else
         meta.experiment = meta.rat_folder;
+    end
+end
+
+function [cond, conc_nM] = parse_condition(base)
+% Condition and drug concentration from the file-name tags.  A tag is a whole
+% token between - _ or space (so IP inside "Pig" or "Strip" is not a tag), and
+% may carry a concentration before or after the drug name, any case:
+%   IP  0.5uMIP  3uMIP  100nMIP  ISO100nM  ISO1uM  -> "IP"      (isoproterenol)
+%   OLDISO                                         -> "OLDISO"  (degraded stock)
+%   VEH  Vehicle                                   -> "VEH"     (vehicle control)
+%   Baseline                                       -> "Baseline"
+% Precedence is OLDISO, IP, VEH, Baseline, so "-B-0.5uMIP_" (baseline slice,
+% drug phase) reads as IP.  conc_nM is NaN when the tag gives no concentration.
+    mu = [char(181) char(956)];                         % micro sign, Greek mu
+    conc = ['(\d+(?:\.\d+)?)\s*([pnu' mu 'm])M'];
+    pre = '(?:^|[-_\s])';  post = '(?=$|[-_\s])';
+    drug = @(name) [pre '(?:' conc ')?' name '(?:' conc ')?' post];
+    cond = "";  conc_nM = NaN;
+    hit = regexp(base, drug('OLDISO'), 'match', 'once', 'ignorecase');
+    if ~isempty(hit)
+        cond = "OLDISO";
+    else
+        hit = regexp(base, drug('(?:IP|ISO)'), 'match', 'once', 'ignorecase');
+        if ~isempty(hit)
+            cond = "IP";
+        elseif ~isempty(regexp(base, [pre '(?:VEH|Vehicle)' post], 'once', 'ignorecase'))
+            cond = "VEH";
+        elseif ~isempty(regexp(base, [pre 'Baseline' post], 'once', 'ignorecase'))
+            cond = "Baseline";
+        end
+    end
+    if ~isempty(hit)                                    % value and unit, before or after the name
+        t = regexp(hit, conc, 'tokens', 'once', 'ignorecase');   % (regexp drops tokens in optional groups)
+        if numel(t) == 2
+            scale = containers.Map({'p','n','u',mu(1),mu(2),'m'}, {1e-3, 1, 1e3, 1e3, 1e3, 1e6});
+            conc_nM = str2double(t{1}) * scale(lower(t{2}));
+        end
     end
 end
 

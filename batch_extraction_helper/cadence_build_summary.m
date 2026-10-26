@@ -44,6 +44,7 @@ function cadence_build_summary(T, out_xlsx, varargin)
         T = cadence_read_table(char(T), {'ZT_folder','Experiment','Condition','Tag','Date','Clock','Acquired','Acquired_camera','ZT_source','Stim','File','Source','Metrics_file','Features','Errors','Extracted_on','Maps_pdf','Filter','Rhythm','Capture','Rhythm_basis','Camera','Signal'});
     end
     out_xlsx = char(out_xlsx);
+    T = condition_from_name(T);
     [L, arr_names] = cadence_metric_labels();
     have = ismember(L(:,1), T.Properties.VariableNames);
     L = L(have, :);
@@ -72,16 +73,18 @@ function cadence_build_summary(T, out_xlsx, varargin)
         if ~isempty(t), expnum(i) = str2double(t); end
     end
     T.ExpNum = expnum;
-    condrank = double(T.Condition ~= "Baseline");     % Baseline first
-    [~, ord] = sortrows([nz(T.ZT), nz(T.ExpNum), condrank, -nz(T.CL_ms), nz(T.Run)]);
+    condrank = cadence_condition_rank(T.Condition);   % Baseline first, then VEH, IP, OLDISO
+    [~, ord] = sortrows([nz(T.ZT), nz(T.ExpNum), condrank, nz(T.Concentration_nM), -nz(T.CL_ms), nz(T.Run)]);
     T = T(ord, :);
+    % groups are condition x concentration: two doses of one drug never pool
+    T.Group = condition_label(T.Condition, T.Concentration_nM);
 
     if isfile(out_xlsx), delete(out_xlsx); end
     [outdir, stem] = fileparts(out_xlsx);
 
     % ---- Sheet 1: Recordings ----------------------------------------------------
-    meta_cols = {'ZT','ZT_source','Experiment','Condition','CL_ms','Tag','Run','Date','Clock','Acquired','Acquired_camera','File'};
-    meta_lbl  = {'ZT','ZT source','Experiment','Condition','CL (ms)','Tag','Run','Date','Clock','Acquired (label)','Acquired (camera)','File'};
+    meta_cols = {'ZT','ZT_source','Experiment','Condition','Concentration_nM','CL_ms','Tag','Run','Date','Clock','Acquired','Acquired_camera','File'};
+    meta_lbl  = {'ZT','ZT source','Experiment','Condition','Concentration (nM)','CL (ms)','Tag','Run','Date','Clock','Acquired (label)','Acquired (camera)','File'};
     keep = ismember(meta_cols, T.Properties.VariableNames);     % older tables lack the newer columns
     meta_cols = meta_cols(keep);  meta_lbl = meta_lbl(keep);
     C = [meta_lbl, mlabels', {'Beats/Errors'}];
@@ -101,18 +104,19 @@ function cadence_build_summary(T, out_xlsx, varargin)
     n_percam = write_per_camera(opt.PerCamera, out_xlsx, outdir, stem);
 
     % ---- Sheet 2: By experiment -----------------------------------------------------
-    keyE = strcat(string(nz(T.ZT)), "|", T.Experiment, "|", T.Condition, "|", string(nz(T.CL_ms)));
+    keyE = strcat(string(nz(T.ZT)), "|", T.Experiment, "|", T.Group, "|", string(nz(T.CL_ms)));
     [gE, firstE] = unique_groups(keyE);
-    E = cell(numel(firstE), 5 + numel(mnames));
+    E = cell(numel(firstE), 6 + numel(mnames));
     for g = 1:numel(firstE)
         rows = find(gE == g);
         i0 = rows(1);
-        E(g, 1:5) = {cellval(T.ZT(i0)), cellval(T.Experiment(i0)), cellval(T.Condition(i0)), cellval(T.CL_ms(i0)), numel(rows)};
+        E(g, 1:6) = {cellval(T.ZT(i0)), cellval(T.Experiment(i0)), cellval(T.Condition(i0)), ...
+                     cellval(T.Concentration_nM(i0)), cellval(T.CL_ms(i0)), numel(rows)};
         for k = 1:numel(mnames)
-            E{g, 5+k} = cellval(nanmed(T.(mnames{k})(rows)));
+            E{g, 6+k} = cellval(nanmed(T.(mnames{k})(rows)));
         end
     end
-    hdrE = [{'ZT','Experiment','Condition','CL (ms)','N recordings'}, mlabels'];
+    hdrE = [{'ZT','Experiment','Condition','Concentration (nM)','CL (ms)','N recordings'}, mlabels'];
     writecell([hdrE; E], out_xlsx, 'Sheet', 'By experiment');
     writecell([hdrE; E], fullfile(outdir, [stem '_by_experiment.csv']));
 
@@ -120,20 +124,21 @@ function cadence_build_summary(T, out_xlsx, varargin)
     % first collapse duplicates within an experiment (E above), then pool.
     Ezt  = string(cellfun(@(x) num2str(x), E(:,1), 'UniformOutput', false));
     Econ = string(E(:,3));
-    Ecl  = string(cellfun(@(x) num2str(x), E(:,4), 'UniformOutput', false));
-    keyZ = strcat(Ezt, "|", Econ, "|", Ecl);
+    Edose = string(cellfun(@(x) num2str(x), E(:,4), 'UniformOutput', false));
+    Ecl  = string(cellfun(@(x) num2str(x), E(:,5), 'UniformOutput', false));
+    keyZ = strcat(Ezt, "|", Econ, "|", Edose, "|", Ecl);
     [gZ, firstZ] = unique_groups(keyZ);
-    Z = cell(numel(firstZ), 4 + numel(mnames));
+    Z = cell(numel(firstZ), 5 + numel(mnames));
     for g = 1:numel(firstZ)
         rows = find(gZ == g);
         i0 = rows(1);
-        Z(g, 1:4) = {E{i0,1}, E{i0,3}, E{i0,4}, numel(rows)};
+        Z(g, 1:5) = {E{i0,1}, E{i0,3}, E{i0,4}, E{i0,5}, numel(rows)};
         for k = 1:numel(mnames)
-            v = cellfun(@(x) tonum(x), E(rows, 5+k));
-            Z{g, 4+k} = cellval(nanmed(v));
+            v = cellfun(@(x) tonum(x), E(rows, 6+k));
+            Z{g, 5+k} = cellval(nanmed(v));
         end
     end
-    hdrZ = [{'ZT','Condition','CL (ms)','N experiments'}, mlabels'];
+    hdrZ = [{'ZT','Condition','Concentration (nM)','CL (ms)','N experiments'}, mlabels'];
     writecell([hdrZ; Z], out_xlsx, 'Sheet', 'By ZT');
     writecell([hdrZ; Z], fullfile(outdir, [stem '_by_ZT.csv']));
 
@@ -160,13 +165,12 @@ function cadence_build_summary(T, out_xlsx, varargin)
     end
 
     % ---- per-metric sheets: rows = CL, cols = experiments then ZT medians ----------
-    expid = strcat("ZT", string(nz(T.ZT)), "_", T.Experiment, "_", T.Condition);
-    expkey = [nz(T.ZT), nz(T.ExpNum), condrank];
-    [ukey, ia] = unique(expkey, 'rows');           % sorted by ZT, rat, condition
-    exps = expid(ia);
-    ztid  = strcat("ZT", string(ukey(:,1)), " ", T.Condition(ia), " median");
-    [uzt, iz] = unique([ukey(:,1), ukey(:,3)], 'rows');
-    ztcols = ztid(iz);
+    % T is sorted by ZT, rat, condition, concentration, so 'stable' keeps that order
+    expid = strcat("ZT", string(nz(T.ZT)), "_", T.Experiment, "_", T.Group);
+    [exps, ia] = unique(expid, 'stable');
+    ztkey = strcat("ZT", string(nz(T.ZT(ia))), " ", T.Group(ia));
+    [uzt, iz] = unique(ztkey, 'stable');
+    ztcols = strcat(ztkey(iz), " median");
     cls = unique(T.CL_ms(isfinite(T.CL_ms)));
     cls = sort(cls, 'descend');
     used = {};
@@ -179,9 +183,9 @@ function cadence_build_summary(T, out_xlsx, varargin)
                 M(r, e) = nanmed(v);
             end
         end
-        Mz = nan(numel(cls), size(uzt,1));
-        for z = 1:size(uzt,1)
-            cols = ukey(:,1) == uzt(z,1) & ukey(:,3) == uzt(z,2);
+        Mz = nan(numel(cls), numel(uzt));
+        for z = 1:numel(uzt)
+            cols = ztkey == uzt(z);
             Mz(:, z) = nanmed_rows(M(:, cols));
         end
         hdr = [{'CL (ms)'}, cellstr(exps'), cellstr(ztcols')];
@@ -193,7 +197,7 @@ function cadence_build_summary(T, out_xlsx, varargin)
     % ---- Arrhythmia: one row per arrhythmia recording, its own metric set -------------
     if any(is_arr)
         A = Tall(is_arr, :);
-        meta = intersect({'ZT','Experiment','Condition','CL_ms','Tag','Run','Date','Clock','Acquired','Acquired_camera','File', ...
+        meta = intersect({'ZT','Experiment','Condition','Concentration_nM','CL_ms','Tag','Run','Date','Clock','Acquired','Acquired_camera','File', ...
                           'Rhythm','Capture','Rhythm_basis','Name_tag'}, A.Properties.VariableNames, 'stable');
         A = A(:, [meta, Larr(:,1)']);
         hdr = [meta, Larr(:,2)'];
@@ -215,6 +219,11 @@ function cadence_build_summary(T, out_xlsx, varargin)
          'Rhythm', 'each recording is classified before extraction (Rhythm column; Rhythm_basis says why): paced with DF within 5% of the stimulus rate, or within 15% with an organized signal (OI >= 0.5) and no arrhythmia file tag = 1:1 capture -> paced metrics; otherwise DF above the stimulus rate, OI < 0.5, or an arrhythmia file tag -> arrhythmia; otherwise (organized, slower than the stimulus) -> uncaptured (block or lost capture: paced metrics, kept in these sheets, never counted as arrhythmia) unless the file name says arrhythmia; no stimulus with an irregular rhythm (beat CV > 0.15 or OI < 0.35), or no stimulus, regular, and an arrhythmia file tag -> arrhythmia (voltage only: DF/RI/OI, wavefront and rotor dynamics, Arrhythmia sheet). Overrides: cadence_rhythm_overrides.csv in the metrics folder'; ...
          'Arrhythmia (onset)', 'a file tag containing "arrhythm", capture ratio above 1.15 (tissue faster than the stimulus), capture ratio outside 1 +/- 0.15 with OI (V) < 0.5, or a recording classified arrhythmia that those rules cannot judge (no capture ratio). Block and lost capture with an organized signal are not arrhythmia'; ...
          'Functional refractory period', 'shortest CL still at 1:1 capture (|DF/pacing - 1| <= 0.15)'; ...
+         'Condition', ['from the file-name tags, re-read from the File column when this workbook is built: IP (isoproterenol; ' ...
+                       'IP, 0.5uMIP, 3uMIP, 100nMIP, ISO100nM, ISO1uM, any case), OLDISO (degraded old stock), VEH (vehicle control), ' ...
+                       'Baseline; blank when the name carries none of these. A drug tag wins over a baseline tag in the same name ' ...
+                       '(-B-0.5uMIP_ is IP). Concentration (nM) is read from the tag (0.5uMIP -> 500) and is blank when the tag gives none; ' ...
+                       'the grouped sheets keep each condition x concentration apart']; ...
          'Circadian cosinor', sprintf('y = M + A cos(2 pi t/24) + B sin(2 pi t/24) on per-experiment values at CL %g ms (Baseline); p = F-test vs flat mean', opt.RefCL); ...
          '', ''; ...
          'Column', 'Definition'};
@@ -243,7 +252,7 @@ function n = write_per_camera(Tc, out_xlsx, outdir, stem)
     [~, ~, g] = unique(strcat(key, "|", Tc.Signal));
     if max(accumarray(g, 1)) < 2, return; end
 
-    Tc.Condition  = fillstr(Tc, 'Condition');
+    Tc = condition_from_name(Tc);
     Tc.Experiment = fillstr(Tc, 'Experiment');
     expnum = nan(height(Tc), 1);  camnum = nan(height(Tc), 1);
     for i = 1:height(Tc)
@@ -253,7 +262,7 @@ function n = write_per_camera(Tc, out_xlsx, outdir, stem)
         if ~isempty(t), camnum(i) = str2double(t); end
     end
     num = @(c) numcol(Tc, c);
-    [~, ord] = sortrows([nz(num('ZT')), nz(expnum), double(Tc.Condition ~= "Baseline"), ...
+    [~, ord] = sortrows([nz(num('ZT')), nz(expnum), cadence_condition_rank(Tc.Condition), nz(Tc.Concentration_nM), ...
                          -nz(num('CL_ms')), nz(num('Run')), double(Tc.Signal ~= "voltage"), nz(camnum)]);
     Tc = Tc(ord, :);
 
@@ -261,8 +270,8 @@ function n = write_per_camera(Tc, out_xlsx, outdir, stem)
     L = L(ismember(L(:,1), Tc.Properties.VariableNames), :);
     has = cellfun(@(c) any(isfinite(double(Tc.(c)))), L(:,1));
     L = L(has, :);                                  % drop metrics no camera has
-    meta_cols = {'ZT','Experiment','Condition','CL_ms','Tag','Run','Date','Clock','Acquired','Acquired_camera','File','Camera','Signal'};
-    meta_lbl  = {'ZT','Experiment','Condition','CL (ms)','Tag','Run','Date','Clock','Acquired (label)','Acquired (camera)','File','Camera','Signal'};
+    meta_cols = {'ZT','Experiment','Condition','Concentration_nM','CL_ms','Tag','Run','Date','Clock','Acquired','Acquired_camera','File','Camera','Signal'};
+    meta_lbl  = {'ZT','Experiment','Condition','Concentration (nM)','CL (ms)','Tag','Run','Date','Clock','Acquired (label)','Acquired (camera)','File','Camera','Signal'};
     keep = ismember(meta_cols, Tc.Properties.VariableNames);
     meta_cols = meta_cols(keep);  meta_lbl = meta_lbl(keep);
     C = [meta_lbl, L(:,2)'];
@@ -293,6 +302,36 @@ end
 function nv = struct2nv(s)
     f = fieldnames(s); nv = cell(1, 2*numel(f));
     for k = 1:numel(f), nv{2*k-1} = f{k}; nv{2*k} = s.(f{k}); end
+end
+
+function T = condition_from_name(T)
+% Condition and Concentration_nM re-read from each recording's file name, so a
+% CSV written before a tag was recognised (concentration-tagged drug files
+% used to read as blank) is summarized with the current parser.  A missing CL
+% is filled the same way ("_ 1500ms" was not read).  Rows without a file name
+% keep what the table says.
+    cond = fillstr(T, 'Condition');
+    conc = numcol(T, 'Concentration_nM');
+    cl = numcol(T, 'CL_ms');
+    name = fillstr(T, 'File');
+    if ismember('Source', T.Properties.VariableNames)
+        src = fillstr(T, 'Source');  name(strlength(src) > 0) = src(strlength(src) > 0);
+    end
+    for i = 1:height(T)
+        if strlength(name(i)) == 0, continue; end
+        m = cadence_parse_recording_name(name(i));
+        cond(i) = m.condition;  conc(i) = m.concentration_nM;
+        if isnan(cl(i)), cl(i) = m.CL_ms; end
+    end
+    T.Condition = cond;  T.Concentration_nM = conc;
+    if ismember('CL_ms', T.Properties.VariableNames), T.CL_ms = cl; end
+end
+
+function g = condition_label(cond, conc_nM)
+% "IP", or "IP 500 nM" when the tag gave a concentration.
+    g = string(cond);
+    has = isfinite(conc_nM);
+    g(has) = strcat(g(has), " ", string(conc_nM(has)), " nM");
 end
 
 function s = fillstr(T, col)
