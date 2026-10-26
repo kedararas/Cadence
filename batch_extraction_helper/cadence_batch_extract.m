@@ -517,19 +517,24 @@ end
 function write_excluded(jobs, csvfile)
 % Merge the excluded recordings into the CSV (keyed on source path).
     n = numel(jobs);
-    ZT = nan(n,1); Experiment = strings(n,1); Condition = strings(n,1); CL_ms = nan(n,1);
+    ZT = nan(n,1); Experiment = strings(n,1); Condition = strings(n,1); Concentration_nM = nan(n,1); CL_ms = nan(n,1);
     Tag = strings(n,1); Run = nan(n,1); File = strings(n,1); Source = strings(n,1); Rel_folder = strings(n,1);
     for j = 1:n
         m = cadence_parse_recording_name(jobs(j).source);
-        ZT(j) = m.ZT; Experiment(j) = m.experiment; Condition(j) = m.condition; CL_ms(j) = m.CL_ms;
+        ZT(j) = m.ZT; Experiment(j) = m.experiment; Condition(j) = m.condition; Concentration_nM(j) = m.concentration_nM; CL_ms(j) = m.CL_ms;
         Tag(j) = m.tag; Run(j) = m.run; File(j) = string(m.file); Source(j) = string(jobs(j).source);
         Rel_folder(j) = string(jobs(j).rel_folder);
     end
-    E = table(ZT, Experiment, Condition, CL_ms, Tag, Run, File, Source, Rel_folder);
+    E = table(ZT, Experiment, Condition, Concentration_nM, CL_ms, Tag, Run, File, Source, Rel_folder);
     if isfile(csvfile)
         try
             old = readtable(csvfile, 'TextType', 'string', 'Delimiter', ',');
             old = old(~ismember(string(old.Source), E.Source), :);
+            old.Condition = strings(height(old), 1);  old.Concentration_nM = nan(height(old), 1);
+            for j = 1:height(old)                   % listed before drug-tag parsing: re-derive
+                m = cadence_parse_recording_name(string(old.Source(j)));
+                old.Condition(j) = m.condition;  old.Concentration_nM(j) = m.concentration_nM;
+            end
             E = [old(:, E.Properties.VariableNames); E];
         catch
         end
@@ -585,7 +590,7 @@ end
 % =========================================================================
 function [names, types] = row_schema()
     meta  = {'ZT','double'; 'ZT_folder','string'; 'Experiment','string'; 'Condition','string'; ...
-             'CL_ms','double'; 'Tag','string'; 'Run','double'; 'Rat','double'; 'Date','string'; ...
+             'Concentration_nM','double'; 'CL_ms','double'; 'Tag','string'; 'Run','double'; 'Rat','double'; 'Date','string'; ...
              'Clock','string'; 'Acquired','string'; 'Acquired_camera','string'; 'ZT_source','string'; ...
              'Stim','string'; 'File','string'; 'Source','string'; 'Metrics_file','string'};
     L = cadence_metric_labels();
@@ -628,7 +633,7 @@ end
 function m = camera_meta(row)
 % Identity columns carried into the per-camera table (Source / Metrics_file
 % are the keys a re-run uses to replace its own rows).
-    f = {'ZT','Experiment','Condition','CL_ms','Tag','Run','Date','Clock','Acquired','Acquired_camera','File','Source','Metrics_file'};
+    f = {'ZT','Experiment','Condition','Concentration_nM','CL_ms','Tag','Run','Date','Clock','Acquired','Acquired_camera','File','Source','Metrics_file'};
     m = struct();
     for k = 1:numel(f), m.(f{k}) = row.(f{k}); end
 end
@@ -682,19 +687,21 @@ function row = new_row(job, lights_on)
     row.Acquired = m.acquired;  row.ZT_source = m.zt_source;
     if isfield(job, 'acquired_at') && ~isempty(job.acquired_at), row.Acquired_camera = string(job.acquired_at); end
     row.ZT = m.ZT;  row.ZT_folder = string(job.zt_folder);  row.Experiment = string(m.experiment);
-    row.Condition = m.condition;  row.CL_ms = m.CL_ms;  row.Tag = m.tag;  row.Run = m.run;  row.Rat = m.rat;
+    row.Condition = m.condition;  row.Concentration_nM = m.concentration_nM;  row.CL_ms = m.CL_ms;  row.Tag = m.tag;  row.Run = m.run;  row.Rat = m.rat;
     row.Date = m.date;  row.Clock = m.clock;  row.Stim = m.stim;  row.File = string(m.file);
     row.Source = string(job.source);  row.Metrics_file = string(job.metrics_file);
 end
 
 function [rows, Tcam] = refresh_meta(rows, Tcam, lights_on)
-% (Re)derive ZT, ZT_source, Clock and Acquired from the file label for rows
-% read back from the CSVs, so recordings extracted before these columns
-% existed (or before ZT was taken from the clock) carry them too.
+% (Re)derive ZT, ZT_source, Clock, Acquired, Condition and Concentration_nM
+% from the file label for rows read back from the CSVs, so recordings
+% extracted before these columns existed (or before ZT was taken from the
+% clock, or concentration-tagged drug files were recognised) carry them too.
     for i = 1:numel(rows)
         src = char(rows{i}.Source);  if isempty(src), src = char(rows{i}.File); end
         if isempty(src), continue; end
         m = cadence_parse_recording_name(src, lights_on);
+        rows{i}.Condition = m.condition;  rows{i}.Concentration_nM = m.concentration_nM;
         if isnan(rows{i}.ZT) || startsWith(string(rows{i}.ZT_source), "clock") || rows{i}.ZT_source == ""
             if ~isnan(m.ZT), rows{i}.ZT = m.ZT;  rows{i}.ZT_source = m.zt_source; end
         end
@@ -710,6 +717,8 @@ function [rows, Tcam] = refresh_meta(rows, Tcam, lights_on)
         if ~isnan(m.ZT), Tcam.ZT(sel & isnan(Tcam.ZT)) = m.ZT; end
         Tcam.Clock(sel & strlength(Tcam.Clock) == 0) = m.clock;
         Tcam.Acquired(sel) = m.acquired;
+        Tcam.Condition(sel) = m.condition;
+        if ismember('Concentration_nM', Tcam.Properties.VariableNames), Tcam.Concentration_nM(sel) = m.concentration_nM; end
     end
 end
 

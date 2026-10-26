@@ -393,6 +393,24 @@ folder named `ZT<n>...` → ZT; the nearest ancestor folder named `R<n>` →
 Experiment (else the immediate parent folder);
 `<run>-Rat-R<rat>-<date>-<clock>-<Baseline|IP>-<CL>ms-<stim>v[-<tag>]`.
 
+Condition is read from whole tags in the file name (between `-`, `_` or a
+space), in any case:
+
+| Tag | Condition | Concentration (nM) |
+|---|---|---|
+| `IP`, `0.5uMIP`, `3uMIP`, `100nMIP`, `ISO100nM`, `ISO1uM` | `IP` (isoproterenol) | from the tag: 500, 3000, 100, 100, 1000; blank for bare `IP` |
+| `OLDISO` | `OLDISO` (degraded old stock) | blank |
+| `VEH`, `Vehicle` | `VEH` (vehicle control) | blank |
+| `Baseline` | `Baseline` | blank |
+
+A drug tag wins over a baseline tag in the same name, so
+`...-CT46-B-0.5uMIP_2000ms-...` is `IP`. A name with none of these tags has a
+blank Condition (a bare `B` is not read as Baseline). The workbook re-reads
+Condition and Concentration from the File column every time it is built, so
+an older medians CSV (written when only bare `IP` was recognised) is
+summarized correctly, and the grouped sheets keep each condition and
+concentration apart. Test: `cadence_parse_recording_name_test`.
+
 ## Beat-windowed columns and ensemble validity
 
 The timing metrics above are measured on the ensemble-averaged beat. At fast

@@ -4,7 +4,7 @@ function [O, S] = cadence_alternans_onset(T, varargin)
 %   [O, S] = cadence_alternans_onset(T)             T = medians table / CSV
 %   [O, S] = cadence_alternans_onset(T, 'SigFrac', 0.10, 'ConcordanceMin', 0.80, ...)
 %
-%   Walks each experiment (ZT x Experiment x Condition) down its pacing
+%   Walks each experiment (ZT x Experiment x Condition x Concentration) down its pacing
 %   protocol (longest CL first) and classifies every recording, then reports
 %   where things started:
 %
@@ -75,7 +75,7 @@ function [O, S] = cadence_alternans_onset(T, varargin)
     n = height(T);
     col = @(name) getcol(T, name, n);
 
-    ZT = col('ZT'); Exp = strcol(T, 'Experiment', n); Cond = strcol(T, 'Condition', n);
+    ZT = col('ZT'); Exp = strcol(T, 'Experiment', n); Cond = strcol(T, 'Condition', n); Dose = col('Concentration_nM');
     CL = col('CL_ms'); Run = col('Run'); Tag = lower(strcol(T, 'Tag', n));
     sigV = col('alt_sig_frac_v'); sigCa = col('ca_alt_sig_frac');
     conc = col('concordance_v'); cap = col('capture_ratio'); oi = col('oi_v');
@@ -132,16 +132,16 @@ function [O, S] = cadence_alternans_onset(T, varargin)
         if capt_lost(i) && ~arr(i), state(i) = state(i) + "!capture"; end
     end
 
-    S = table(ZT, Exp, Cond, CL, Run, sigV, sigCa, V_alt, Ca_alt, conc, disc, cap, capt_ok, df_exceeds, oi, arr, arr_source, ...
+    S = table(ZT, Exp, Cond, Dose, CL, Run, sigV, sigCa, V_alt, Ca_alt, conc, disc, cap, capt_ok, df_exceeds, oi, arr, arr_source, ...
               tag_alt, tag_dis, tag_arr, state, ...
-              'VariableNames', {'ZT','Experiment','Condition','CL_ms','Run','V_sig_fraction','Ca_sig_fraction', ...
+              'VariableNames', {'ZT','Experiment','Condition','Concentration_nM','CL_ms','Run','V_sig_fraction','Ca_sig_fraction', ...
               'V_alternans','Ca_alternans','Concordance','Discordant','Capture_ratio','Capture_1to1','DF_exceeds_pacing','OI_V', ...
               'Arrhythmia','Arrhythmia_source','Tag_alternans','Tag_discordant','Tag_arrhythmia','State'});
-    [~, ord] = sortrows([nz(ZT), expnum(Exp), double(Cond ~= "Baseline"), -nz(CL), nz(Run)]);
+    [~, ord] = sortrows([nz(ZT), expnum(Exp), cadence_condition_rank(Cond), nz(Dose), -nz(CL), nz(Run)]);
     S = S(ord, :);
 
     % ---- per-experiment summary -------------------------------------------------------
-    key = strcat(string(nz(S.ZT)), "|", S.Experiment, "|", S.Condition);
+    key = strcat(string(nz(S.ZT)), "|", S.Experiment, "|", S.Condition, "|", string(nz(S.Concentration_nM)));
     ukey = unique(key, 'stable');
     O = table();
     for g = 1:numel(ukey)
@@ -150,6 +150,7 @@ function [O, S] = cadence_alternans_onset(T, varargin)
         cls = R.CL_ms;
         row = struct();
         row.ZT = R.ZT(1); row.Experiment = R.Experiment(1); row.Condition = R.Condition(1);
+        row.Concentration_nM = R.Concentration_nM(1);
         row.N_recordings = height(R);
         row.CL_longest = max(cls); row.CL_shortest = min(cls);
         % Arrhythmic recordings are REMOVED from the sequence, not marked as
@@ -171,8 +172,9 @@ function [O, S] = cadence_alternans_onset(T, varargin)
         arr_cl = R.CL_ms(R.Arrhythmia); arr_run = R.Run(R.Arrhythmia);
         row.Sequence_excluded = "";
         if istable(X) && ~isempty(X)
+            [xc, xd] = excluded_condition(X);
             xs = X(nz(X.ZT) == nz(row.ZT) & string(X.Experiment) == row.Experiment & ...
-                   string(X.Condition) == row.Condition, :);
+                   xc == row.Condition & nz(xd) == nz(row.Concentration_nM), :);
             xs = xs(contains(lower(string(xs.Tag)), 'arrhythm') & isfinite(xs.CL_ms), :);
             if ~isempty(xs)
                 arr_cl = [arr_cl; xs.CL_ms]; arr_run = [arr_run; xs.Run];
@@ -254,6 +256,19 @@ end
 
 function m = maxnan(x)
     x = x(isfinite(x)); if isempty(x), m = NaN; else, m = max(x); end
+end
+
+function [c, d] = excluded_condition(X)
+% Condition and concentration of the excluded recordings; lists written before
+% concentration-tagged drug files were recognised are re-read from the source name.
+    c = string(X.Condition);  c(ismissing(c)) = "";
+    d = getcol(X, 'Concentration_nM', height(X));
+    if ~ismember('Concentration_nM', X.Properties.VariableNames) && ismember('Source', X.Properties.VariableNames)
+        for i = 1:height(X)
+            m = cadence_parse_recording_name(string(X.Source(i)));
+            c(i) = m.condition;  d(i) = m.concentration_nM;
+        end
+    end
 end
 
 function v = getcol(T, name, n)
