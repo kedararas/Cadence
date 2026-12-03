@@ -30,8 +30,16 @@ function [videoTracked, D, videoNorm] = trackCardiacMotion(video, varargin)
 %     'RefFrame'       frame index (or [] for auto)            default 1
 %                      Use the frame just before a pacing stimulus for
 %                      paced data; any frame is fine for VF.
-%     'SigmaLP'        Gaussian sigma (px) for local mean      default 8
-%     'SigmaStd'       Gaussian sigma (px) for local std       default 8
+%     'SigmaLP'        Gaussian sigma (px) for local mean      default 4
+%     'SigmaStd'       Gaussian sigma (px) for local std       default 4
+%                      4 px (was 8 until 2026-12): on a ground-truth test
+%                      (paced rabbit video with a known 3-6 px contraction
+%                      added after each beat) 8 px left about a third of the
+%                      artifact in a bright, high-gradient patch, where the
+%                      coarse normalization did not flatten the intensity
+%                      gradient; APD80 p95 error 104 ms at 6 px. 4 px: 15 ms,
+%                      median 2 ms, and no worse on motion-free or real VF
+%                      data. Smaller (2, 1.5 px) was no better.
 %     'ClipStd'        clip normalized frame to +/- this value default 3
 %     'PyramidLevels'  demons multi-resolution levels          default 3
 %     'Iterations'     demons iterations per level             default [100 50 25]
@@ -77,8 +85,8 @@ function [videoTracked, D, videoNorm] = trackCardiacMotion(video, varargin)
     p = inputParser;
     p.addRequired('video', @(x) ndims(x)==3 && isnumeric(x));
     p.addParameter('RefFrame',       1);
-    p.addParameter('SigmaLP',        8,    @(x) x>0);
-    p.addParameter('SigmaStd',       8,    @(x) x>0);
+    p.addParameter('SigmaLP',        4,    @(x) x>0);
+    p.addParameter('SigmaStd',       4,    @(x) x>0);
     p.addParameter('ClipStd',        3,    @(x) x>0);
     p.addParameter('PyramidLevels',  3,    @(x) x>=1 && x==round(x));
     p.addParameter('Iterations',     [100 50 25]);
