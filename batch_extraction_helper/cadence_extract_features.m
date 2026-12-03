@@ -23,7 +23,8 @@ function [d, status] = cadence_extract_features(d, opts)
 %     * no signal window drawn  -> every metric except alternans and
 %       DF/RI/OI is measured on the ensemble-averaged beat (CAM<n>_average)
 %     * no user ROI / SNR toggle -> per-camera ADAPTIVE SNR mask
-%       (create_snr_mask(snr, [], true))
+%       (create_snr_mask(snr, [], true)); a user mask (option Masks)
+%       replaces it, as a drawn ROI does in the app
 %     * CAM1 = voltage (LAT, APD80, repolarization 80%, rise 20-90%,
 %       local CV at FOV mm), CAM2 = calcium (V-Ca delay, CaTD80, decay 80%,
 %       rise 20-90%, tau 90%->20%), AP alternans on CAM1, Ca alternans on
@@ -112,6 +113,12 @@ function [d, status] = cadence_extract_features(d, opts)
 %                     'auto' uses the hybrid whenever every extracted camera
 %                     has a low-band average; true requires it; false ignores it.
 %                     What was done is saved as metrics.filter_bands.
+%     Masks           {} (default) | cell, one entry per camera: a user tissue
+%                     mask (logical, or NaN/0 outside and 1 inside) that
+%                     REPLACES the adaptive SNR mask for that camera, as the
+%                     app's drawn ROI mask does (extract_combo_masks). An
+%                     empty entry keeps the adaptive mask. Must match the map
+%                     size. Used to reproduce app-made figures headlessly.
 %     Log             function handle for messages (default @(s) fprintf('%s\n',s))
 %
 %   RHYTHM  (classified per recording before any metric is extracted)
@@ -192,6 +199,19 @@ function [d, status] = cadence_extract_features(d, opts)
     t0 = tic;
     P.combo_masks = cell(4,1);
     for i = 1:P.num_files
+        if numel(P.Masks) >= i && ~isempty(P.Masks{i})      % user mask replaces the SNR mask
+            um = P.Masks{i};
+            if ~islogical(um), um = isfinite(um) & um ~= 0; end
+            sz = size(d.(sprintf('CAM%d', i)));
+            if ~isequal(size(um), sz(1:2))
+                error('cadence_extract_features:maskSize', 'Masks{%d} is %dx%d; CAM%d maps are %dx%d.', ...
+                    i, size(um, 1), size(um, 2), i, sz(1), sz(2));
+            end
+            um = double(um);  um(um == 0) = NaN;
+            P.combo_masks{i,1} = um;
+            logf(sprintf('CAM%d: user mask (%d px).', i, nnz(um == 1)));
+            continue;
+        end
         snr = get_field(d, sprintf('CAM%d_SNR', i));
         if isempty(snr)
             logf(sprintf('CAM%d: no SNR map, no mask applied.', i));
@@ -406,6 +426,7 @@ function P = resolve_options(d, opts)
         'ExtraAPDLevels', 50, ...
         'LowBand', 'auto', ...
         'Rhythm', 'auto', 'ArrDynamics', true, 'NameTag', false, 'CaptureTol', 0.05, 'CaptureTolWide', 0.15, 'CaptureOIMin', 0.50, 'BeatCVMax', 0.15, 'OIMin', 0.35, ...
+        'Masks', {{}}, ...
         'Log', @(s) fprintf('%s\n', s));
     P = def;
     fn = fieldnames(opts);
