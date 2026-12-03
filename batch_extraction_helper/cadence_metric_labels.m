@@ -71,13 +71,13 @@ function [L, arr] = cadence_metric_labels()
     'risk_map',          'Arrhythmia risk (composite)',          'substrate.risk_map (combined Vm + Ca substrate), median over pixels';
     'risk_global',       'Arrhythmia risk global',               'scalar substrate.risk_global';
     % ---- beat-windowed (per-beat maps from the alternans analysis, median over beats then pixels) ----
-    'apd50_bw_v',        'APD50 (V, beat-windowed) [ms]',        'analyzeAPAlternans APD_beat at 50%: each beat in its own stimulus-to-stimulus window, LAT 50% upstroke to 50% repolarization; per-pixel median over beats';
+    'apd50_bw_v',        'APD50 (V, beat-windowed) [ms]',        'analyzeAPAlternans APD_beat at 50%: each beat in its own stimulus-to-stimulus window, LAT 50% upstroke to 50% repolarization, with amplitude measured from the beat window minimum (the ensemble APD uses the pre-activation diastolic median, so beat-windowed APDs run slightly longer: ~2 ms at APD50, ~4 ms at APD80 in the G1 cohort); per-pixel median over beats';
     'apd80_bw_v',        'APD80 (V, beat-windowed) [ms]',        'analyzeAPAlternans APD_beat at 80%';
     'ca_ttp_bw',         'Ca time-to-peak (beat-windowed) [ms]', 'analyzeCaTransientAlternans TTP_beat: beat trough (onset) to peak';
     'ca_d50_bw',         'Ca decay 50% from peak (beat-windowed) [ms]', 'analyzeCaTransientAlternans CaTD_beat at 50%: peak to 50% decay toward the beat''s own trough';
     'ca_d80_bw',         'Ca decay 80% from peak (beat-windowed) [ms]', 'analyzeCaTransientAlternans CaTD_beat at 80%';
-    'catd50_bw',         'CaTD50 (beat-windowed) [ms]',          'TTP + decay-50 per beat and pixel: onset to 50% decay, comparable to the ensemble CaTD50';
-    'catd80_bw',         'CaTD80 (beat-windowed) [ms]',          'TTP + decay-80 per beat and pixel: onset to 80% decay, comparable to the ensemble CaTD80';
+    'catd50_bw',         'CaTD50 (beat-windowed) [ms]',          'TTP + decay-50 per beat and pixel: beat trough (Ca onset) to 50% decay. NOT the ensemble CaTD50 definition, which starts at the 50% upstroke: expect this to run ~12-13 ms longer';
+    'catd80_bw',         'CaTD80 (beat-windowed) [ms]',          'TTP + decay-80 per beat and pixel: beat trough (Ca onset) to 80% decay. NOT the ensemble CaTD80 definition, which starts at the 50% upstroke: expect this to run ~12-15 ms longer';
     'ca_diast_bw',       'Ca diastolic level (beat-windowed)',   'analyzeCaTransientAlternans diastolic_beat: per-beat trough level in the conditioned signal units; rises when the transient does not relax within the cycle';
     'ca_ensemble_valid', 'Ca ensemble metrics valid (flag)',     'scalar: 1 when the ensemble-window Ca metrics pass every test: the app guard on the averaged beat (check_analysis_window: not wrapped, decay fraction >= 0.5), V-Ca delay >= 0, CaTD valid fraction >= 0.5, CaTD80 >= 15 ms, and within 50% of the beat-windowed CaTD80 when available; 0 = treat Ca decay time / CaTD / Ca rise / tau / V-Ca delay as invalid';
     'v_ensemble_valid',  'V ensemble metrics valid (flag)',      'scalar: 1 when the ensemble-window V metrics pass every test: the app guard on the averaged beat, APD valid fraction >= 0.5, APD80 >= 10 ms, and within 50% of the beat-windowed APD80 when available';
