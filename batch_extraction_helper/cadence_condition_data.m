@@ -13,9 +13,12 @@ function [d, status] = cadence_condition_data(d, opts)
 %   Stage order (the app's), each on every CAM<n>:
 %     1  SNR map            extract_snr_mask            -> CAM<n>_SNR   (always)
 %     2  drift correction   remove_Drift                               [Drift]
-%     3  SVD denoising      denoise_svd(., SVDRank); a camera the SVD
+%     3  SVD denoising      denoise_svd(., SVDRank), which also removes
+%                           camera row noise (remove_row_noise); a camera the SVD
 %                           cannot be applied to gets 5 x 5 binning     [SVD]
 %                           -> CAM<n>_svd_rank (rank kept; 0 = binning fallback)
+%                           -> CAM<n>_destripe_rows (rows corrected; 0 = not
+%                              applied; absent when Destripe is false)
 %     4  spatial binning    binning(., BinSize)                        [Binning]
 %     5  temporal filter    filter_data(., acqFreq, FilterHz)          [FilterHz]
 %     6  motion correction  trackCardiacMotion to the frame before
@@ -41,6 +44,15 @@ function [d, status] = cadence_condition_data(d, opts)
 %                            rank 8 exaggerated small islands (radius <= 3 px) by
 %                            ~+7 ms and shrank an 8-px island by ~5 ms; rank 15
 %                            kept them within ~3 ms with no added noise at SNR 3.
+%     Destripe     true      remove camera row noise from the SVD output
+%                            (denoise_svd 'Destripe', remove_row_noise). Rank 15
+%                            keeps the camera's row offset (~1 count rms, 3-12%
+%                            of the tissue signal on MiCAM05 rat recordings) and
+%                            it shows as horizontal stripes in frames and in
+%                            maps from few beats; only its row-to-row part is
+%                            removed, so light scattered from the heart into the
+%                            background is not subtracted from the tissue.
+%                            Added 2026-12 (v1.0.2); the app applies it too.
 %     Binning      false     B) SPATIAL BINNING (BinSize 3 | 5 | 7 | 9)
 %     BinSize      3
 %     FilterHz     50        C) TEMPORAL FILTERING [0, FilterHz]; [] or 0 = NONE
@@ -166,13 +178,21 @@ function [d, status] = cadence_condition_data(d, opts)
         if P.SVD
             for i = 1:d.num_files
                 f = sprintf('CAM%d', i);
-                [den, info] = denoise_svd(d.(f), P.SVDRank);
+                [den, info] = denoise_svd(d.(f), P.SVDRank, 'Destripe', P.Destripe);
                 % Provenance: rank kept, or 0 when the camera fell back to
                 % 5 x 5 binning. Field absent = SVD not selected.
                 if info.applied
                     d.(f) = den;
                     d.(sprintf('CAM%d_svd_rank', i)) = info.K;
                     say(sprintf('SVD Denoising of data completed for: %s (rank %d)', f, info.K));
+                    if P.Destripe
+                        d.(sprintf('CAM%d_destripe_rows', i)) = info.destripe.rows_corrected;
+                        if info.destripe.applied
+                            say(sprintf('Camera row noise removed for: %s (%d rows)', f, info.destripe.rows_corrected));
+                        else
+                            say(sprintf('Camera row noise NOT removed for: %s (%s)', f, info.destripe.reason));
+                        end
+                    end
                 else
                     d.(f) = binning(d.(f), 5);
                     d.(sprintf('CAM%d_svd_rank', i)) = 0;
@@ -427,7 +447,7 @@ end
 
 
 function P = resolve_options(opts)
-    P = struct('Drift', true, 'SVD', true, 'SVDRank', 15, 'Binning', false, 'BinSize', 3, ...
+    P = struct('Drift', true, 'SVD', true, 'SVDRank', 15, 'Destripe', true, 'Binning', false, 'BinSize', 3, ...
                'FilterHz', 50, 'LowBandHz', [], 'Motion', false, 'Normalize', true, 'Ensemble', true, ...
                'MaskFloor', 2, 'VoltageCams', [], 'CalciumCams', [], 'PolarityPrior', [], ...
                'Name', '', 'Log', @(s) fprintf('%s\n', s));

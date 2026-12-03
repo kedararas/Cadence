@@ -33,6 +33,13 @@ function [denoised, info] = denoise_svd(data, K, varargin)
 %                       symptom directly, regardless of K.
 %     'Mask'            [rows x cols] logical/numeric ROI; pixels outside are
 %                       left unchanged and excluded from the decomposition
+%     'Destripe'        remove camera row noise from the reconstruction with
+%                       remove_row_noise (default true). The row offset is
+%                       spatially coherent, so a rank-15 reconstruction keeps
+%                       it and it shows as horizontal stripes; see
+%                       remove_row_noise. Only when SVD is applied.
+%     'Background'      [rows x cols] logical mask of no-tissue pixels passed
+%                       to remove_row_noise (default: detected from the data)
 %
 %   OUTPUTS
 %     denoised  same size as data.  If SVD was not applied (info.applied ==
@@ -40,7 +47,8 @@ function [denoised, info] = denoise_svd(data, K, varargin)
 %     info      struct: .K (rank used), .applied (logical: true if SVD was
 %               applied, false if the caller should fall back e.g. to spatial
 %               binning), .singular_values, .energy_retained,
-%               .energy_curve (cumulative energy vs rank)
+%               .energy_curve (cumulative energy vs rank), .destripe
+%               (remove_row_noise info, without its mask; empty if not run)
 %
 %   METHOD
 %     1. Reshape to M = [pixels x frames]; restrict to valid (in-mask,
@@ -51,6 +59,7 @@ function [denoised, info] = denoise_svd(data, K, varargin)
 %     4. Pick K (given or by cumulative singular-value energy).
 %     5. Reconstruct with K components, add the per-pixel means back,
 %        scatter into the original grid (out-of-mask pixels untouched).
+%     6. Remove camera row noise (remove_row_noise), unless 'Destripe' false.
 
     %% ---- parse inputs ----
     if nargin < 2, K = []; end
@@ -60,6 +69,8 @@ function [denoised, info] = denoise_svd(data, K, varargin)
     p.addParameter('MinComponents',   2,    @(v) isscalar(v) && v>=1);
     p.addParameter('MaxPixelCorr',    0.9995,@(v) isscalar(v) && v>0 && v<=1);
     p.addParameter('Mask',            [],   @(v) isempty(v) || isnumeric(v) || islogical(v));
+    p.addParameter('Destripe',        true, @(v) isscalar(v) && (islogical(v) || isnumeric(v)));
+    p.addParameter('Background',      [],   @(v) isempty(v) || isnumeric(v) || islogical(v));
     p.parse(varargin{:});
     o = p.Results;
 
@@ -172,6 +183,14 @@ function [denoised, info] = denoise_svd(data, K, varargin)
     Mout = M;
     Mout(valid, :) = Mv_hat;
     denoised = reshape(Mout, R, C, T);
+    clear Mout Mv_hat Mc_hat
+
+    %% ---- camera row noise ----
+    ds = [];
+    if o.Destripe
+        [denoised, ds] = remove_row_noise(denoised, 'Background', o.Background);
+        ds = rmfield(ds, 'background');
+    end
 
     %% ---- info ----
     info = struct( ...
@@ -180,10 +199,19 @@ function [denoised, info] = denoise_svd(data, K, varargin)
         'singular_values', sv, ...
         'energy_retained', energy(min(Kuse, numel(energy))), ...
         'energy_curve',    energy, ...
-        'pixel_corr',      pix_corr);
+        'pixel_corr',      pix_corr, ...
+        'destripe',        ds);
 
     fprintf('denoise_svd: kept %d / %d components (%.1f%% var, %d px, inter-pixel corr=%.3f)\n', ...
             Kuse, numel(sv), 100*info.energy_retained, sum(valid), pix_corr);
+    if ~isempty(ds)
+        if ds.applied
+            fprintf('denoise_svd: row noise removed from %d / %d rows (%d background px, %.3g rms)\n', ...
+                    ds.rows_corrected, ds.rows_total, ds.background_px, ds.row_noise_rms);
+        else
+            fprintf('denoise_svd: row noise NOT removed (%s)\n', ds.reason);
+        end
+    end
 end
 
 
