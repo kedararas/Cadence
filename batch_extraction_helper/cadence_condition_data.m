@@ -35,8 +35,12 @@ function [d, status] = cadence_condition_data(d, opts)
 %   opts fields (all optional; defaults are the app's dropdown defaults, the
 %   "recommended settings" of its welcome text)
 %     Drift        true      D) DRIFT CORRECTION
-%     SVD          true      A) SPATIAL DENOISING (SVD, rank SVDRank = 8)
-%     SVDRank      8
+%     SVD          true      A) SPATIAL DENOISING (SVD, rank SVDRank = 15)
+%     SVDRank      15        15 = denoise_svd's MaxRank. Was 8 until 2026-12:
+%                            on synthetic tissue with known APD (+30 ms islands),
+%                            rank 8 exaggerated small islands (radius <= 3 px) by
+%                            ~+7 ms and shrank an 8-px island by ~5 ms; rank 15
+%                            kept them within ~3 ms with no added noise at SNR 3.
 %     Binning      false     B) SPATIAL BINNING (BinSize 3 | 5 | 7 | 9)
 %     BinSize      3
 %     FilterHz     50        C) TEMPORAL FILTERING [0, FilterHz]; [] or 0 = NONE
@@ -423,7 +427,7 @@ end
 
 
 function P = resolve_options(opts)
-    P = struct('Drift', true, 'SVD', true, 'SVDRank', 8, 'Binning', false, 'BinSize', 3, ...
+    P = struct('Drift', true, 'SVD', true, 'SVDRank', 15, 'Binning', false, 'BinSize', 3, ...
                'FilterHz', 50, 'LowBandHz', [], 'Motion', false, 'Normalize', true, 'Ensemble', true, ...
                'MaskFloor', 2, 'VoltageCams', [], 'CalciumCams', [], 'PolarityPrior', [], ...
                'Name', '', 'Log', @(s) fprintf('%s\n', s));

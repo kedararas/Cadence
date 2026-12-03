@@ -98,7 +98,7 @@ made this way holds the 100 Hz stacks, so opening it in the apps gives
 
 Conditioning reproduces the app's EXECUTE SIGNAL CONDITIONING with its
 dropdown defaults, in the app's stage order: SNR map, drift correction, SVD
-denoising (rank 8, 5 x 5 binning fallback), temporal filter [0, 50] Hz,
+denoising (rank 15, 5 x 5 binning fallback; rank 8 before 2026-12), temporal filter [0, 50] Hz,
 normalization, polarity check (post-stimulus deflection, shape fallback),
 ensemble averaging on `analog1` (auto-detected beats when there is no pacing
 channel), SNR >= 2 tissue mask, `conditioned` stamp and QC log. Spatial
