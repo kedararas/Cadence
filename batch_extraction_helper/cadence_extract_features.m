@@ -63,6 +63,18 @@ function [d, status] = cadence_extract_features(d, opts)
 %                     cams) in the standard 6-slot layout (default 50, i.e.
 %                     APD50 and CaTD50).  These fields are an ADDITION to what
 %                     the app writes; pass [] to omit them.
+%     PeriodicWindow  false (default) | true.  Opt-in: durations (APD/CaTD at
+%                     every level) read the ensemble window as one period of a
+%                     periodic beat for pixels the fixed window censors
+%                     (repolarization after the window end), recovering coverage
+%                     at fast pacing.  false = the published fixed-window engine
+%                     (v1.0.3 and the apps).  Keep drift removal on with it: on a
+%                     drifting baseline the periodic reading can return long
+%                     durations where the fixed window returns none.  See
+%                     window_duration.
+%     FillBaseline    false (default) | true.  Experimental: take a pixel's
+%                     missing pre-activation baseline from the periodic beat
+%                     (window_duration 'fill_base').
 %     Rhythm          'auto' (default) | 'paced' | 'arrhythmia'.  Which metric set
 %                     a recording gets (see RHYTHM below).  'paced'/'arrhythmia'
 %                     skip the classification (an override).
@@ -424,6 +436,7 @@ function P = resolve_options(d, opts)
         'DoCaRise', true, 'DoTau', true, 'DoAlternans', true, 'DoComplexity', true, ...
         'ComplexityCams', [], ...
         'ExtraAPDLevels', 50, ...
+        'PeriodicWindow', false, 'FillBaseline', false, ...
         'LowBand', 'auto', ...
         'Rhythm', 'auto', 'ArrDynamics', true, 'NameTag', false, 'CaptureTol', 0.05, 'CaptureTolWide', 0.15, 'CaptureOIMin', 0.50, 'BeatCVMax', 0.15, 'OIMin', 0.35, ...
         'Masks', {{}}, ...

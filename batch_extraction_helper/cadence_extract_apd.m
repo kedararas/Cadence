@@ -19,23 +19,18 @@ function data = cadence_extract_apd(d, P, camera, rep_val, label)
 
     [~, ~, T] = size(win_data);
     win_norm  = normalize_data(win_data, [0 100]);
-    t_idx     = reshape(1:T, 1, 1, T);
 
-    act_times = compute_lat_50(win_data);     % frames, sub-frame, NaN where invalid
-    act3      = reshape(act_times, size(act_times,1), size(act_times,2), 1);
-
-    pre_act                = win_norm;
-    pre_act(t_idx >= act3) = NaN;
-    base                   = median(pre_act, 3, 'omitnan');  % diastolic level
-
-    n_pre   = sum(~isnan(pre_act), 3);
-    min_pre = max(3, round(0.005 * P.acqFreq));
-    base(n_pre < min_pre) = NaN;
-
-    post_act               = win_norm;
-    post_act(t_idx < act3) = NaN;
-    [pk_val, pk]           = max(post_act, [], 3);
-    amp                    = pk_val - base;
+    % Shared engine (feature_extraction_helper/window_duration.m). With
+    % P.PeriodicWindow true the ensemble window is read as one period of a
+    % periodic beat for pixels the fixed window censors (crossing after the
+    % window end); see window_duration. Both options default to false (opt-in):
+    % false reproduces the published fixed-window engine (v1.0.3, the apps).
+    % P.FillBaseline is experimental (see window_duration).
+    wo = struct('periodic',  isfield(P, 'PeriodicWindow') && ~isempty(P.PeriodicWindow) && P.PeriodicWindow, ...
+                'fill_base', isfield(P, 'FillBaseline') && ~isempty(P.FillBaseline) && P.FillBaseline, ...
+                'mask',      P.combo_masks{camera,1});
+    [apd, rep, act_times, wi] = window_duration(win_data, rep_val, P.acqFreq, wo);
+    base = wi.base;  amp = wi.amp;
 
     % incomplete-recovery check (ensemble window)
     tail_n   = max(3, round(0.1 * T));
@@ -47,33 +42,18 @@ function data = cadence_extract_apd(d, P, camera, rep_val, label)
         P.Log(sprintf(['WARNING CAM%d %s: pre-activation baseline differs from end-window diastole ' ...
             'by %.1f%% of amplitude (median); APD may be biased short.'], camera, label, 100 * med_err));
     end
-
-    thr = base + rep_val .* amp;
-
-    [hit, rep_frame] = max(cumsum((win_norm <= thr) & (t_idx > pk), 3) == 1, [], 3);
-    rep              = double(rep_frame);
-
-    [Rn, Cn]   = size(rep_frame);
-    [rr, cc]   = ndgrid(1:Rn, 1:Cn);
-    prevf      = max(rep_frame - 1, 1);
-    v_hi       = win_norm(sub2ind([Rn Cn T], rr, cc, rep_frame));
-    v_lo       = win_norm(sub2ind([Rn Cn T], rr, cc, prevf));
-    den        = v_lo - v_hi;
-    ok         = hit & (rep_frame > 1) & (den > 0);
-    frac       = zeros(Rn, Cn);
-    frac(ok)   = (v_lo(ok) - thr(ok)) ./ den(ok);
-    rep(ok)    = (rep_frame(ok) - 1) + frac(ok);
-
-    rep(~hit | ~(amp > 0) | isnan(base)) = NaN;
-
-    apd         = rep - act_times;
-    bad         = apd <= 0 | isnan(apd);
-    apd(bad)    = NaN;
-    rep(bad)    = NaN;
+    if ~isempty(wi.period) && wi.recovered_late + wi.recovered_base + wi.rejected_base > 0
+        P.Log(sprintf(['CAM%d %s: periodic beat (period %d frames) measured %d pixels whose crossing ' ...
+            'falls after the window end and %d with no pre-activation baseline in the window ' ...
+            '(%d no-baseline pixels left censored: activation not continuous with the tissue).'], ...
+            camera, label, wi.period, wi.recovered_late, wi.recovered_base, wi.rejected_base));
+    elseif wo.periodic && ~isempty(wi.skipped)
+        P.Log(sprintf('CAM%d %s: periodic beat not used (%s).', camera, label, wi.skipped));
+    end
 
     oap        = squeeze(win_norm(row, col, :));
     act_loc    = round(act_times(row, col));
-    rep_loc    = round(rep(row, col));
+    rep_loc    = min(round(rep(row, col)), T);   % a periodic-beat crossing can fall after T
     fitted_oap = nan(T, 1);
     if ~isnan(act_loc) && ~isnan(rep_loc)
         fitted_oap(act_loc:rep_loc) = oap(act_loc:rep_loc);
