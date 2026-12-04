@@ -106,6 +106,39 @@ function T = cadence_batch_pipeline(raw_root, processed_root, metrics_root, vara
 %     'NormalizeZT', 'MaxFiles', 'BuildSummary', 'SaveMetrics', 'MediansFile',
 %     'SummaryFile', 'LogFile'      passed to cadence_batch_extract.
 %     'ConditioningLog' CSV (default <processed_root>/cadence_conditioning_log.csv)
+%     'Polarity'     how each camera is oriented (signal-polarity flip):
+%                    'roles' (default): DECLARED from the camera roles -- every
+%                      voltage camera (ExtractOpts.VoltageCams, default CAM1) is
+%                      inverted, every calcium camera (CalciumCams, default
+%                      CAM2) is kept upright.  This is the common rig: voltage
+%                      dyes such as di-4-ANEPPS / RH237 read through a
+%                      long-pass filter fall on depolarization, calcium dyes
+%                      such as Rhod-2 / Fluo-4 / Cal-520 rise.  Cameras with no
+%                      role are decided automatically.
+%                    numeric vector, one entry per CAM: 1 inverted, 0 upright,
+%                      NaN automatic -- for any other dye or filter (a voltage
+%                      dye read on the short-wavelength side or FluoVolt rises;
+%                      Fura-2 at 380 nm or Indo-1 long band falls).
+%                    'auto': no declaration; every camera is decided from the
+%                      data (stimulus test, signal shape, session prior, Vm-Ca
+%                      timing), as before 2026-12.
+%                    A declared camera is never overruled by the data: the
+%                    stimulus test runs as a verifier and a confident
+%                    disagreement is logged ("STIMULUS CHECK DISAGREES"), see
+%                    cadence_condition_data CameraInverted.  WHY: the
+%                    automatic tests fail exactly where they are needed.  On
+%                    the G1 rat recordings the stimulus test flipped calcium
+%                    in error at 55 ms (confidence -0.29; activation spread a
+%                    large part of the cycle), and 18 paced recordings at
+%                    50-80 ms carry the signature of an upside-down calcium
+%                    (negative Vm-Ca delay, Ca rise 10-24 ms).
+%                    EXISTING conditioned files are made to agree: a camera
+%                    whose stored orientation differs from the declared one
+%                    is flipped (1 - x on the stack and averages), the file is
+%                    re-saved, and its metrics are re-extracted at the end of
+%                    the run (needs the recording in PolarityLog, which this
+%                    run writes).  ConditionOpts.CameraInverted, when given,
+%                    wins over this option.
 %     'SessionPolarity' true (default): the session polarity prior.  Polarity
 %                    is a property of the dye and optics, so within one
 %                    experiment folder (the folder holding the recording
@@ -166,6 +199,7 @@ function T = cadence_batch_pipeline(raw_root, processed_root, metrics_root, vara
     p.addParameter('SummaryFile', '', @(x) ischar(x) || isstring(x));
     p.addParameter('LogFile', '', @(x) ischar(x) || isstring(x));
     p.addParameter('ConditioningLog', '', @(x) ischar(x) || isstring(x));
+    p.addParameter('Polarity', 'roles', @(x) ischar(x) || isstring(x) || isnumeric(x));
     p.addParameter('SessionPolarity', true, @islogical);
     p.addParameter('PolarityLog', '', @(x) ischar(x) || isstring(x));
     p.addParameter('PriorMinN', 2, @isnumeric);
@@ -190,6 +224,8 @@ function T = cadence_batch_pipeline(raw_root, processed_root, metrics_root, vara
     if isempty(o.ConditioningLog), o.ConditioningLog = fullfile(processed_root, 'cadence_conditioning_log.csv'); end
     if isempty(o.PolarityLog),     o.PolarityLog     = fullfile(processed_root, 'cadence_polarity_log.csv'); end
     o.LogFile = char(o.LogFile);  o.ConditioningLog = char(o.ConditioningLog);  o.PolarityLog = char(o.PolarityLog);
+    o.Declared = declared_polarity(o);          % per-CAM 1 / 0 / NaN, or [] = all automatic
+    o.PolarityPost = o.SessionPolarity || any(isfinite(o.Declared));
 
     if ~exist('compute_lat_50', 'file'), cadence_batch_paths(); end
     if ~isfolder(raw_root), error('cadence_batch_pipeline:input', 'Raw root not found: %s', raw_root); end
@@ -262,8 +298,8 @@ function T = cadence_batch_pipeline(raw_root, processed_root, metrics_root, vara
         'ExpectFilter', want_filter.label, 'ArrhythmiaPattern', o.ArrhythmiaPattern, ...
         'RhythmOverrides', o.RhythmOverrides, 'LightsOnHour', o.LightsOnHour};
     T = cadence_batch_extract(raw_root, metrics_root, 'Jobs', jobs, 'Resume', o.Resume, ...
-        'BuildSummary', o.BuildSummary && ~o.SessionPolarity, common{:});
-    if ~o.SessionPolarity, return; end
+        'BuildSummary', o.BuildSummary && ~o.PolarityPost, common{:});
+    if ~o.PolarityPost, return; end
 
     % ---- session polarity: redo recordings decided before their session had a prior --
     redo = jobs([]);
@@ -274,8 +310,8 @@ function T = cadence_batch_pipeline(raw_root, processed_root, metrics_root, vara
         redo = polarity_redo(jobs(~excluded), o);
     end
     if ~isempty(redo)
-        note(sprintf(['Session polarity: %d recording(s) were oriented without (or against) their ' ...
-            'session''s paced recordings; correcting and re-extracting them.'], numel(redo)));
+        note(sprintf(['Polarity: %d recording(s) were oriented against the declared camera polarity ' ...
+            'or without (or against) their session''s paced recordings; correcting and re-extracting them.'], numel(redo)));
         T = cadence_batch_extract(raw_root, metrics_root, 'Jobs', redo, 'Resume', false, ...
             'BuildSummary', o.BuildSummary, common{:});
     elseif o.BuildSummary
@@ -300,6 +336,7 @@ function d = pipeline_loader(job, logf, o, want)
         logf(sprintf('   conditioned file exists, loaded in %.0f s: %s', toc(t0), job.conditioned_file));
         [same, have] = filter_matches(d, want);
         if same
+            if any(isfinite(o.Declared)), d = declared_check(d, job, logf, o); end
             if o.SessionPolarity, d = session_check(d, job, logf, o); end
             return;
         end
@@ -340,6 +377,7 @@ function d = pipeline_loader(job, logf, o, want)
 
         % ---- condition ---------------------------------------------------------
         co = o.ConditionOpts;  co.Name = name;  co.Log = @(s) logf(['   ' s]);
+        if ~isfield(co, 'CameraInverted') && ~isempty(o.Declared), co.CameraInverted = o.Declared; end
         if o.SessionPolarity && ~isfield(co, 'PolarityPrior')
             co.PolarityPrior = session_prior(o, job.rel_folder, job.conditioned_file);
             if ~isempty(co.PolarityPrior)
@@ -353,8 +391,11 @@ function d = pipeline_loader(job, logf, o, want)
         [d, st] = cadence_condition_data(raw, co);
         clear raw
         logf(sprintf('   conditioned in %.0f s', toc(t0)));
-        row.Polarity = string(strjoin(arrayfun(@(q) sprintf('CAM%d %s (%.2f, %s)', q.cam, ...
-            tern(q.inverted, 'inverted', 'ok'), q.confidence, q.method), st.polarity, 'UniformOutput', false), '; '));
+        row.Polarity = string(strjoin(arrayfun(@(q) sprintf('CAM%d %s (%.2f, %s; stimulus %+.2f)', q.cam, ...
+            tern(q.inverted, 'inverted', 'ok'), q.confidence, q.method, q.check), st.polarity, 'UniformOutput', false), '; '));
+        for w = 1:numel(st.polarity_warnings)
+            logf(sprintf('   POLARITY WARNING: %s', st.polarity_warnings{w}));
+        end
         if ~isempty(st.qc)
             nonpass = st.qc(arrayfun(@(x) x.status ~= "PASS", st.qc));
             row.QC_fail = nnz(arrayfun(@(x) x.status == "FAIL", st.qc));
@@ -371,7 +412,7 @@ function d = pipeline_loader(job, logf, o, want)
         save_atomic(job.conditioned_file, d);
         logf(sprintf('   saved %s in %.0f s', job.conditioned_file, toc(t0)));
         row.Saved = 1;
-        if o.SessionPolarity, record_polarity(o, job, d); end
+        if o.PolarityPost, record_polarity(o, job, d); end
     catch ME
         row.Errors = string(ME.message);
         row.Elapsed_s = round(toc(t_all));
@@ -531,7 +572,7 @@ function d = session_check(d, job, logf, o)
         c = p.cam;
         sf = sprintf('CAM%d_polarity_source', c);  cf = sprintf('CAM%d_polarity_confidence', c);
         if ~isfield(d, sf) || ~isfield(d, cf) || isempty(d.(cf)), continue; end
-        if strcmp(char(d.(sf)), 'stimulus'), continue; end
+        if any(strcmp(char(d.(sf)), {'stimulus', 'declared'})), continue; end
         was_inv = double(d.(cf)) < 0;
         if was_inv ~= p.inverted
             f = sprintf('CAM%d', c);
@@ -556,6 +597,64 @@ function d = session_check(d, job, logf, o)
     end
 end
 
+function dec = declared_polarity(o)
+% Per-CAM declared orientation (1 inverted, 0 upright, NaN automatic) from the
+% Polarity option; [] when nothing is declared.
+    pol = o.Polarity;
+    if isnumeric(pol)
+        dec = double(pol(:)');
+        if ~all(isnan(dec) | dec == 0 | dec == 1)
+            error('cadence_batch_pipeline:polarity', 'Polarity vector entries must be 1 (inverted), 0 (upright) or NaN (automatic).');
+        end
+        return;
+    end
+    switch lower(char(pol))
+        case 'auto'
+            dec = [];
+        case 'roles'
+            v = 1;  c = 2;                                   % cadence_extract_features defaults
+            if isfield(o.ExtractOpts, 'VoltageCams'), v = o.ExtractOpts.VoltageCams; end
+            if isfield(o.ExtractOpts, 'CalciumCams'), c = o.ExtractOpts.CalciumCams; end
+            dec = nan(1, max([v(:); c(:); 0]));
+            dec(c(:)') = 0;  dec(v(:)') = 1;
+        otherwise
+            error('cadence_batch_pipeline:polarity', 'Polarity must be ''roles'', ''auto'' or a numeric vector (got ''%s'').', char(pol));
+    end
+end
+
+function d = declared_check(d, job, logf, o)
+% An existing conditioned file: flip every declared camera whose stored
+% orientation differs from the declaration (1 - x on the stack and its
+% averages, exact because normalization is min-max and the ensemble steps are
+% means), mark it 'declared', and re-save.  The stored confidence is signed by
+% the orientation applied (negative = the data was flipped), whatever set it.
+    changed = false;
+    for c = find(isfinite(o.Declared(:)'))
+        f = sprintf('CAM%d', c);
+        sf = [f '_polarity_source'];  cf = [f '_polarity_confidence'];
+        if c > double(d.num_files) || ~isfield(d, f) || ~isfield(d, cf) || isempty(d.(cf)), continue; end
+        want = logical(o.Declared(c));
+        was_inv = double(d.(cf)) < 0;
+        src = '';  if isfield(d, sf), src = char(d.(sf)); end
+        if was_inv ~= want
+            for g = {f, [f '_average'], [f '_average_lowband']}
+                if isfield(d, g{1}) && ~isempty(d.(g{1})), d.(g{1}) = 1 - d.(g{1}); end
+            end
+            logf(sprintf('   declared polarity: CAM%d was stored %s (by %s, %+.2f); declared %s -> flipped', ...
+                c, tern(was_inv, 'inverted', 'upright'), src, double(d.(cf)), tern(want, 'inverted', 'upright')));
+            if ~isfield(d, [f '_polarity_check']), d.([f '_polarity_check']) = NaN; end
+            d.(sf) = 'declared';  d.(cf) = 1 - 2*double(want);
+            changed = true;
+        end
+    end
+    if changed
+        t0 = tic;
+        save_atomic(job.conditioned_file, d);
+        record_polarity(o, job, d);
+        logf(sprintf('   re-saved %s with the declared polarity in %.0f s', job.conditioned_file, toc(t0)));
+    end
+end
+
 function redo = polarity_redo(jobs, o)
 % Jobs with metrics whose cameras were oriented by shape / Vm-Ca lag / an
 % older prior, where the current session prior disagrees or now exists.
@@ -565,7 +664,16 @@ function redo = polarity_redo(jobs, o)
     for j = 1:numel(jobs)
         job = jobs(j);
         if ~isfile(job.metrics_file), continue; end
-        R = L(L.Conditioned_file == string(job.conditioned_file) & L.Source ~= "stimulus", :);
+        % declared polarity: the latest logged orientation of each declared camera
+        A = L(L.Conditioned_file == string(job.conditioned_file), :);
+        bad = false;
+        for c = find(isfinite(o.Declared(:)'))
+            k = find(A.Cam == c, 1, 'last');
+            if ~isempty(k) && logical(A.Inverted(k)) ~= logical(o.Declared(c)), bad = true; break; end
+        end
+        if bad, redo(end+1) = job; continue; end %#ok<AGROW>
+        if ~o.SessionPolarity, continue; end
+        R = L(L.Conditioned_file == string(job.conditioned_file) & ~ismember(L.Source, ["stimulus" "declared"]), :);
         if isempty(R), continue; end
         prior = session_prior(o, job.rel_folder, job.conditioned_file);
         for p = prior

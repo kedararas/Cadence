@@ -16,7 +16,9 @@ function fig = cadence_pipeline_ui()
 %     STEP 4  the Signal Conditioning dropdowns with their app defaults, the
 %             signal type of each camera (VOLTAGE / CALCIUM / NOT USED; no
 %             default -- the run refuses to start until all four are set, so
-%             the batch never guesses which camera is which), the
+%             the batch never guesses which camera is which), the signal
+%             polarity of each camera (BY SIGNAL TYPE, the default: VOLTAGE
+%             inverted, CALCIUM not; or INVERT / DON'T INVERT / DETECT), the
 %             extraction field of view, and the run options (dry run, resume,
 %             re-condition, re-convert, keep converted files, condition the
 %             arrhythmia-tagged recordings, save a PDF of the cardiac maps,
@@ -39,9 +41,9 @@ function fig = cadence_pipeline_ui()
     black = [0 0 0]; white = [1 1 1]; blue = [0 0.4471 0.7412];
 
     fig = uifigure('Name', 'Cadence - Batch Pipeline (raw -> converted -> conditioned -> metrics)', ...
-                   'Position', [300 80 1240 940], 'Visible', 'off');
+                   'Position', [300 60 1240 972], 'Visible', 'off');
     g = uigridlayout(fig, [6 1]);
-    g.RowHeight = {250, 78, 78, 262, 48, '1x'};
+    g.RowHeight = {250, 78, 78, 294, 48, '1x'};
     g.Padding = [8 8 8 8];  g.RowSpacing = 8;
     h = struct();
 
@@ -84,8 +86,8 @@ function fig = cadence_pipeline_ui()
     p4 = uipanel(g, 'Title', 'STEP 4: SIGNAL CONDITIONING SETTINGS (defaults = recommended), EXTRACTION AND RUN OPTIONS', ...
                  'FontWeight', 'bold');
     p4.Layout.Row = 4;
-    g4 = uigridlayout(p4, [6 8]);
-    g4.RowHeight = {26, 26, 26, 26, 26, 26};  g4.ColumnWidth = {'1x', 100, '1x', 100, '1x', 100, '1x', 100};
+    g4 = uigridlayout(p4, [7 8]);
+    g4.RowHeight = {26, 26, 26, 26, 26, 26, 26};  g4.ColumnWidth = {'1x', 100, '1x', 100, '1x', 100, '1x', 100};
     g4.Padding = [6 6 6 6];
     h.SVD      = dd(g4, 1, 1, 'A) SVD DENOISING', {'YES', 'NO'}, 'YES');
     h.Binning  = dd(g4, 1, 3, 'B) BINNING', {'NO', 'YES'}, 'NO');
@@ -119,6 +121,17 @@ function fig = cadence_pipeline_ui()
     for k = 1:4
         h.Cam(k) = dd(g4, 6, 2*k - 1, sprintf('CAM%d SIGNAL', k), sig, 'SELECT...');
     end
+    % Signal polarity per camera.  BY SIGNAL TYPE (default): a VOLTAGE camera
+    % is inverted (voltage dyes such as di-4-ANEPPS / RH237 read through a
+    % long-pass filter fall on depolarization) and a CALCIUM camera is not
+    % (Rhod-2, Fluo-4, Cal-520 rise).  INVERT / DON'T INVERT override it for
+    % other dyes or filters; DETECT decides from each recording's data (the
+    % pre-2026-12 behaviour, unreliable at fast pacing and in arrhythmia).
+    pol = {'BY SIGNAL TYPE', 'INVERT', 'DON''T INVERT', 'DETECT'};
+    h.Pol = gobjects(1, 4);
+    for k = 1:4
+        h.Pol(k) = dd(g4, 7, 2*k - 1, sprintf('CAM%d POLARITY', k), pol, 'BY SIGNAL TYPE');
+    end
 
     % ---- run / stop --------------------------------------------------------------
     g5 = uigridlayout(g, [1 2]);
@@ -139,7 +152,7 @@ function fig = cadence_pipeline_ui()
         'STEP 1) Select the parent folder of the raw recordings. Every sub-folder (any depth) that holds .tif volumes or SciMedia .gsh/.gsd pairs is one recording. Optionally pick sub-folders to restrict the run.'; ''; ...
         'STEP 2) Select the processed folder: converted .mat files go to converted/, conditioned files to conditioned/, with a conditioning log.'; ''; ...
         'STEP 3) Select the metrics output folder: -metrics.mat files, the per-recording medians CSV, the Excel summary and the batch log.'; ''; ...
-        'STEP 4) Check the conditioning settings (defaults = recommended: SVD denoising, HYBRID 100/50 filter, drift correction, normalization, ensemble averaging; HYBRID conditions at [0, 100] Hz and keeps a [0, 50] Hz ensemble average: rise times and DF/RI/OI come from 100 Hz, every other metric from 50 Hz, and needs ensemble averaging), then set the SIGNAL type of each camera (VOLTAGE, CALCIUM, or NOT USED for cameras the recordings do not have). The same assignment applies to every recording in the run, so process rigs with different camera layouts in separate runs. RHYTHM = AUTO classifies every recording from its data: paced with 1:1 capture (or regular and unpaced) -> voltage: activation, rise, repolarization, APD80/APD50, local CV, alternans, DF/RI/OI; calcium: Vm-Ca delay, rise, decay, CaTD80/CaTD50, tau, alternans. Paced but not 1:1 and either faster than the stimulus or disorganized, unpaced and irregular, or regular unpaced with an arrhythmia file tag -> arrhythmia, voltage only: DF/RI/OI, wavefront dynamics and rotor dynamics (Arrhythmia sheet); untick ARRHYTHMIA DYNAMICS to skip the wavefront and rotor tracking (about 5-7 min per arrhythmia recording) and keep DF/RI/OI only. A later run with it ticked redoes those recordings even with Resume on. Paced but not 1:1 with an organized signal no faster than the stimulus (2:1 block, lost capture) -> uncaptured: paced metrics, labelled in the Rhythm column, not an arrhythmia. File-name tags are a hint; list exceptions in cadence_rhythm_overrides.csv (columns File, Rhythm) in the metrics folder. Features are extracted with the adaptive SNR mask on the ensemble beat. The run resumes where it stopped.'};
+        'STEP 4) Check the conditioning settings (defaults = recommended: SVD denoising, HYBRID 100/50 filter, drift correction, normalization, ensemble averaging; HYBRID conditions at [0, 100] Hz and keeps a [0, 50] Hz ensemble average: rise times and DF/RI/OI come from 100 Hz, every other metric from 50 Hz, and needs ensemble averaging), then set the SIGNAL type of each camera (VOLTAGE, CALCIUM, or NOT USED for cameras the recordings do not have). POLARITY defaults to BY SIGNAL TYPE: VOLTAGE cameras are inverted and CALCIUM cameras are not, the usual dyes and filters; choose INVERT or DON''T INVERT for a camera whose dye or filter differs, or DETECT to decide from each recording''s data. A data check still runs on every recording and reports a confident disagreement in the console. The same assignment applies to every recording in the run, so process rigs with different camera layouts in separate runs. RHYTHM = AUTO classifies every recording from its data: paced with 1:1 capture (or regular and unpaced) -> voltage: activation, rise, repolarization, APD80/APD50, local CV, alternans, DF/RI/OI; calcium: Vm-Ca delay, rise, decay, CaTD80/CaTD50, tau, alternans. Paced but not 1:1 and either faster than the stimulus or disorganized, unpaced and irregular, or regular unpaced with an arrhythmia file tag -> arrhythmia, voltage only: DF/RI/OI, wavefront dynamics and rotor dynamics (Arrhythmia sheet); untick ARRHYTHMIA DYNAMICS to skip the wavefront and rotor tracking (about 5-7 min per arrhythmia recording) and keep DF/RI/OI only. A later run with it ticked redoes those recordings even with Resume on. Paced but not 1:1 with an organized signal no faster than the stimulus (2:1 block, lost capture) -> uncaptured: paced metrics, labelled in the Rhythm column, not an arrhythmia. File-name tags are a hint; list exceptions in cadence_rhythm_overrides.csv (columns File, Rhythm) in the metrics folder. Features are extracted with the adaptive SNR mask on the ensemble beat. The run resumes where it stopped.'};
 
     fig.UserData = struct('h', h, 'stop', false, 'running', false, 'last_table', table());
     fig.Visible = 'on';
@@ -286,7 +299,18 @@ function run_pressed(fig)
                 'ArrDynamics', logical(h.ArrDyn.Value), ...
                 'VoltageCams', find(strcmp(types, 'VOLTAGE')), ...
                 'CalciumCams', find(strcmp(types, 'CALCIUM')));
-    roles_txt = strjoin(arrayfun(@(k) sprintf('CAM%d %s', k, lower(types{k})), 1:4, 'UniformOutput', false), ', ');
+    pols = arrayfun(@(k) h.Pol(k).Value, 1:4, 'UniformOutput', false);
+    polv = nan(1, 4);                             % 1 invert, 0 keep, NaN detect from the data
+    for k = 1:4
+        switch pols{k}
+            case 'INVERT',        polv(k) = 1;
+            case 'DON''T INVERT', polv(k) = 0;
+            case 'BY SIGNAL TYPE'
+                if strcmp(types{k}, 'VOLTAGE'), polv(k) = 1; elseif strcmp(types{k}, 'CALCIUM'), polv(k) = 0; end
+        end
+    end
+    pol_txt = @(k) tern(isnan(polv(k)), 'detect', tern(polv(k) == 1, 'inverted', 'upright'));
+    roles_txt = strjoin(arrayfun(@(k) sprintf('CAM%d %s (%s)', k, lower(types{k}), pol_txt(k)), 1:4, 'UniformOutput', false), ', ');
 
     folders = cellstr(h.FolderList.Value);
     folders = folders(~cellfun(@isempty, folders));
@@ -295,7 +319,7 @@ function run_pressed(fig)
             'DryRun', logical(h.DryRun.Value), 'Resume', logical(h.Resume.Value), ...
             'Recondition', logical(h.Recondition.Value), 'Reconvert', logical(h.Reconvert.Value), ...
             'SaveConverted', logical(h.SaveConv.Value), ...
-            'SaveMapsPDF', logical(h.MapsPDF.Value), ...
+            'SaveMapsPDF', logical(h.MapsPDF.Value), 'Polarity', polv, ...
             'LogFcn', @(s) console(fig, s), 'ShouldStop', @() should_stop(fig)};
 
     fig.UserData.stop = false;

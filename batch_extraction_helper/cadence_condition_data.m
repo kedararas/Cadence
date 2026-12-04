@@ -24,7 +24,10 @@ function [d, status] = cadence_condition_data(d, opts)
 %     6  motion correction  trackCardiacMotion to the frame before
 %                           the first beat                              [Motion]
 %     7  normalization      normalize_data                             [Normalize]
-%     8  polarity check     check_polarity_paced over an SNR>=3 mask,
+%     8  polarity check     a camera with a DECLARED orientation
+%                           (CameraInverted) is oriented as declared and the
+%                           stimulus test only verifies it; otherwise
+%                           check_polarity_paced over an SNR>=3 mask,
 %                           falling back to check_signal_inversion when
 %                           the paced test is not confident (|conf|<0.2);
 %                           inverted cameras are flipped 1 - x           (always)
@@ -94,6 +97,32 @@ function [d, status] = cadence_condition_data(d, opts)
 %                            takes the prior's orientation instead; the source is
 %                            then 'session'.  Applied before the Vm-Ca tie-breaker,
 %                            which then only sees cameras without a prior.
+%     CameraInverted []      DECLARED polarity per camera (index = CAM number):
+%                            1 = the raw signal FALLS on activation and is
+%                            flipped (e.g. di-4-ANEPPS / RH237 voltage dyes read
+%                            through a long-pass filter), 0 = it rises and is
+%                            kept (Rhod-2, Fluo-4, Cal-520, GCaMP), NaN = not
+%                            declared (that camera is decided automatically as
+%                            below).  Example, the G1 rat rig: [1 0].
+%                            Polarity is a property of the dye and optics, not
+%                            of the recording, and every automatic test fails
+%                            somewhere: the stimulus test when the activation
+%                            spread is a large part of the cycle (fast pacing),
+%                            the shape test at fast rates, and both in
+%                            arrhythmia.  A declared camera is oriented as
+%                            declared; the stimulus test still runs as a
+%                            VERIFIER and never overrules it.  A confident
+%                            disagreement (|conf| >= VerifyConf) is logged and
+%                            listed in status.polarity_warnings; the test's
+%                            value is saved as CAM<n>_polarity_check.  The
+%                            session prior and the Vm-Ca tie-breaker do not
+%                            touch declared cameras (source 'declared').
+%     VerifyConf   0.5       |confidence| at which a stimulus test that
+%                            disagrees with a declared orientation is reported.
+%                            Below it the test is not informative: on the G1
+%                            recordings every decision >= 0.5 was right, and
+%                            the wrong ones (R2 IP 55 ms calcium, -0.29) were
+%                            weaker.
 %     Name         ''        recording name for QC records and messages
 %     Log          @(s) fprintf('%s\n', s)
 %
@@ -104,8 +133,11 @@ function [d, status] = cadence_condition_data(d, opts)
 %   status
 %     .messages   cellstr, one line per stage (the app's console lines)
 %     .errors     cellstr of stage errors (empty = clean run)
-%     .polarity   struct array per camera: cam, inverted, confidence, method
+%     .polarity   struct array per camera: cam, inverted, confidence, method,
+%                 check (the stimulus test's signed value, NaN when none)
 %                 (a Vm-Ca tie-breaker flip is recorded on that camera)
+%     .polarity_warnings  cellstr: declared cameras the stimulus test
+%                 confidently disagrees with
 %     .qc         validate_conditioned records (also attached to d.qc)
 %     .pacing     true when analog1 drove ensemble averaging
 %     .timing     struct of seconds per stage
@@ -119,7 +151,8 @@ function [d, status] = cadence_condition_data(d, opts)
     name = char(P.Name);
 
     status = struct('messages', {{}}, 'errors', {{}}, 'polarity', struct('cam', {}, ...
-        'inverted', {}, 'confidence', {}, 'method', {}), 'qc', [], 'pacing', false, ...
+        'inverted', {}, 'confidence', {}, 'method', {}, 'check', {}), 'polarity_warnings', {{}}, ...
+        'qc', [], 'pacing', false, ...
         'timing', struct(), 'settings', P);
 
     if ~isfield(d, 'num_files') || isempty(d.num_files)
@@ -306,7 +339,31 @@ function [d, status] = cadence_condition_data(d, opts)
             % Stimulus-anchored first: after a stimulus a correctly oriented
             % signal must deflect UP.  Immune to duty cycle.
             [inv, conf] = check_polarity_paced(d.(cam_f), pacing, d.acqFreq, snr_mask);
-            if isnan(conf) || abs(conf) < 0.20
+            declared = declared_for(P.CameraInverted, i);
+            check_conf = conf;                       % the stimulus test, kept as the verifier
+            if ~isnan(declared)
+                % Orientation declared for this camera (dye + optics): it is
+                % applied as is; the stimulus test only verifies it.
+                inv  = logical(declared);
+                conf = 1 - 2*double(inv);
+                method = 'declared';
+                source = 'declared';
+                why = sprintf('declared %s', tern_str(inv, 'inverted', 'upright'));
+                if isfinite(check_conf)
+                    agrees = (check_conf < 0) == inv;
+                    if ~agrees && abs(check_conf) >= P.VerifyConf
+                        why = sprintf('%s; STIMULUS CHECK DISAGREES (%+.2f): check this camera''s setting', why, check_conf);
+                        status.polarity_warnings{end+1} = sprintf('CAM%d declared %s but the stimulus check says %s (%+.2f)', ...
+                            i, tern_str(inv, 'inverted', 'upright'), tern_str(check_conf < 0, 'inverted', 'upright'), check_conf);
+                    elseif agrees
+                        why = sprintf('%s; stimulus check agrees (%+.2f)', why, check_conf);
+                    else
+                        why = sprintf('%s; stimulus check weak (%+.2f), not used', why, check_conf);
+                    end
+                else
+                    why = sprintf('%s; no stimulus check (no usable pacing)', why);
+                end
+            elseif isnan(conf) || abs(conf) < 0.20
                 [inv, conf] = check_signal_inversion(d.(cam_f), d.acqFreq, 'Mask', snr_mask);
                 % check_signal_inversion returns an UNSIGNED agreement in
                 % [0, 1]; sign it with the decision so the saved value means
@@ -339,7 +396,8 @@ function [d, status] = cadence_condition_data(d, opts)
             % Provenance, saved with the file. Signed as measured on the data
             % BEFORE any flip: negative = the recording arrived inverted.
             d.(sprintf('CAM%d_polarity_confidence', i)) = conf;
-            d.(sprintf('CAM%d_polarity_source', i))     = source;   % 'stimulus' | 'shape'
+            d.(sprintf('CAM%d_polarity_source', i))     = source;   % 'declared' | 'stimulus' | 'shape' | 'session'
+            d.(sprintf('CAM%d_polarity_check', i))      = check_conf;  % stimulus test, signed as conf (NaN: none)
 
             if inv
                 d.(cam_f) = 1 - d.(cam_f);
@@ -351,7 +409,7 @@ function [d, status] = cadence_condition_data(d, opts)
                 say(sprintf('Polarity OK for: %s  [%s]', cam_f, why));
             end
             status.polarity(end+1) = struct('cam', i, 'inverted', logical(inv), ...
-                'confidence', conf, 'method', method); %#ok<AGROW>
+                'confidence', conf, 'method', method, 'check', check_conf); %#ok<AGROW>
         end
         % Vm-Ca timing tie-breaker for voltage cameras decided by shape alone.
         [d, status] = vm_ca_polarity(d, P, pol_masks, status, @say);
@@ -450,6 +508,7 @@ function P = resolve_options(opts)
     P = struct('Drift', true, 'SVD', true, 'SVDRank', 15, 'Destripe', true, 'Binning', false, 'BinSize', 3, ...
                'FilterHz', 50, 'LowBandHz', [], 'Motion', false, 'Normalize', true, 'Ensemble', true, ...
                'MaskFloor', 2, 'VoltageCams', [], 'CalciumCams', [], 'PolarityPrior', [], ...
+               'CameraInverted', [], 'VerifyConf', 0.5, ...
                'Name', '', 'Log', @(s) fprintf('%s\n', s));
     fn = fieldnames(opts);
     for k = 1:numel(fn)
@@ -584,6 +643,14 @@ function s = get_str(d, f)
     if isfield(d, f) && ~isempty(d.(f)), s = char(d.(f)); else, s = ''; end
 end
 
+
+function v = declared_for(ci, cam)
+% Declared orientation of camera cam: 1 inverted, 0 upright, NaN not declared.
+    v = NaN;
+    if isempty(ci) || cam > numel(ci), return; end
+    x = double(ci(cam));
+    if isfinite(x), v = double(x ~= 0); end
+end
 
 function pr = prior_for(prior, cam)
     pr = [];

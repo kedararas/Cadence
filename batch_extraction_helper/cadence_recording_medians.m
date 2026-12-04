@@ -231,7 +231,7 @@ function [vals, labels] = cadence_recording_medians(d, varargin)
         ok = abs(vals.catd_ca - vals.catd80_bw) <= 0.5 * vals.catd80_bw;
     end
     ok = ok && window_guard_ok(d, ca) && ...
-         ~(isfinite(vals.ca_polarity_conf) && vals.ca_polarity_conf < 0);
+         ~(isfinite(vals.ca_polarity_conf) && vals.ca_polarity_conf < polarity_floor(d, ca));
     if isfinite(vals.catd_ca), vals.ca_ensemble_valid = double(ok); end
     ok = isfinite(vals.apd_v) && vals.apd_v >= 10 && ...
          (~isfinite(vals.apd_valid_frac_v) || vals.apd_valid_frac_v >= 0.5);
@@ -239,7 +239,7 @@ function [vals, labels] = cadence_recording_medians(d, varargin)
         ok = abs(vals.apd_v - vals.apd80_bw_v) <= 0.5 * vals.apd80_bw_v;
     end
     ok = ok && window_guard_ok(d, v) && ...
-         ~(isfinite(vals.v_polarity_conf) && vals.v_polarity_conf < 0);
+         ~(isfinite(vals.v_polarity_conf) && vals.v_polarity_conf < polarity_floor(d, v));
     if isfinite(vals.apd_v), vals.v_ensemble_valid = double(ok); end
 
     % ---- arrhythmia dynamics (wavefront_data / rotor_data, voltage camera) ----
@@ -404,4 +404,17 @@ function m = interior_only(m, margin)
         m(~interior) = NaN;
     catch
     end
+end
+
+
+function f = polarity_floor(d, cam)
+% Polarity QC threshold on the stored data's stimulus test.  A camera whose
+% orientation was DECLARED (cadence_condition_data CameraInverted) is only
+% failed on a confident disagreement: below |0.5| the stimulus test is not
+% informative at fast rates (G1: weak values of either sign on correctly
+% oriented calcium at 40-90 ms).  A camera decided from the data keeps the
+% strict rule (any negative value fails).
+    f = 0;
+    sf = sprintf('CAM%d_polarity_source', cam);
+    if isfield(d, sf) && strcmp(char(d.(sf)), 'declared'), f = -0.5; end
 end
