@@ -1,6 +1,6 @@
 function [movingReg, tform] = alignImages(moving, fixed, varargin)
 %ALIGNIMAGES  Register a moving cardiac optical-mapping image to a fixed
-%             reference using intensity-based or feature-based registration.
+%             reference using intensity-based registration.
 %
 %   [movingReg, tform] = alignImages(moving, fixed)
 %   [movingReg, tform] = alignImages(moving, fixed, Name, Value, ...)
@@ -17,9 +17,12 @@ function [movingReg, tform] = alignImages(moving, fixed, varargin)
 %                     uint16, single, double).
 %
 %   Name-Value options
-%     'Method'      'intensity' (default) | 'feature'
-%                   Intensity-based is recommended for cardiac OM images
-%                   (soft texture; few reliable keypoints for SURF).
+%     'Method'      'intensity' (default; the only method)
+%                   Kept so existing calls that pass it still work. The
+%                   SURF feature-based method was removed in v1.0.4: no app
+%                   called it, cardiac OM texture gives few reliable
+%                   keypoints, and it made the compiled app require the
+%                   Computer Vision Toolbox runtime add-on.
 %     'Transform'   'rigid' (default) | 'similarity' | 'affine'
 %                   Rigid = translation + rotation only. Correct for
 %                   dual cameras with the same optics. Use 'similarity'
@@ -43,21 +46,25 @@ function [movingReg, tform] = alignImages(moving, fixed, varargin)
 
 % ── Parse inputs ─────────────────────────────────────────────────────────────
 p = inputParser;
-addParameter(p, 'Method',    'intensity', ...
-    @(s) any(strcmpi(s, {'intensity','feature'})));
+addParameter(p, 'Method',    'intensity', @(s) ischar(s) || isstring(s));
 addParameter(p, 'Transform', 'rigid', ...
     @(s) any(strcmpi(s, {'rigid','similarity','affine'})));
 addParameter(p, 'ShowPlot',  true, @(x) islogical(x) || isnumeric(x));
 parse(p, varargin{:});
 opt           = p.Results;
-opt.Method    = lower(opt.Method);
+opt.Method    = lower(char(opt.Method));
+if ~strcmp(opt.Method, 'intensity')
+    error('alignImages:method', ...
+        ['Method ''%s'' is not supported; only ''intensity'' is available ' ...
+         '(the feature-based method was removed in v1.0.4).'], opt.Method);
+end
 opt.Transform = lower(opt.Transform);
 showPlot      = logical(opt.ShowPlot);
 
 % ── Step 1: Convert to single-precision grayscale in [0, 1] ──────────────────
 % The previous code did fixedG = fixed; movingG = moving;
-% without any conversion. detectSURFFeatures and imregtform both require
-% grayscale input; uint16 is not accepted by either function.
+% without any conversion. imregtform requires grayscale input and does not
+% accept uint16.
 fixedG  = toGraySingle(fixed);
 movingG = toGraySingle(moving);
 
@@ -72,14 +79,12 @@ movingMask = makeTissueMask(movingG);
 % ── Step 3: Enhance local contrast (CLAHE) ───────────────────────────────────
 % Cardiac texture (trabeculae, vessels, dye speckle) is low-contrast.
 % CLAHE amplifies local texture within the tissue region, giving the
-% optimizer (or feature detector) stronger gradient signal to lock onto.
+% optimizer stronger gradient signal to lock onto.
 fixedE  = enhanceTissue(fixedG,  fixedMask);
 movingE = enhanceTissue(movingG, movingMask);
 
-% ── Step 4: Register ─────────────────────────────────────────────────────────
+% ── Step 4: Register (intensity-based) ───────────────────────────────────────
 switch opt.Method
-
-    % ── Intensity-based (recommended for cardiac OM) ──────────────────────
     case 'intensity'
         [optimizer, metric] = imregconfig('monomodal');
 
@@ -122,59 +127,6 @@ switch opt.Method
             end
         end
 
-    % ── Feature-based (fallback / alternative) ────────────────────────────
-    case 'feature'
-        if ~exist('detectSURFFeatures', 'file')
-            error('alignImages:noToolbox', ...
-                ['Feature method requires Computer Vision Toolbox. ' ...
-                 'Use ''Method'',''intensity'' instead.']);
-        end
-
-        % CRITICAL FIX: MetricThreshold was 500 — far too strict for the
-        % soft texture of cardiac OM images. Lower to 50 and increase
-        % NumOctaves so features are detected at multiple scales.
-        ptsF = detectSURFFeatures(fixedE,  'MetricThreshold', 50, 'NumOctaves', 6);
-        ptsM = detectSURFFeatures(movingE, 'MetricThreshold', 50, 'NumOctaves', 6);
-
-        % Keep only the strongest points to reduce false matches
-        ptsF = ptsF.selectStrongest(300);
-        ptsM = ptsM.selectStrongest(300);
-
-        [fF, vF] = extractFeatures(fixedE,  ptsF,  'Upright', false);
-        [fM, vM] = extractFeatures(movingE, ptsM,  'Upright', false);
-
-        % MaxRatio=0.75: looser than Lowe's 0.6 — cardiac images have
-        % fewer distinctive keypoints so a stricter ratio drops too many.
-        pairs = matchFeatures(fM, fF, 'Unique', true, 'MaxRatio', 0.75);
-
-        if size(pairs, 1) < 4
-            warning('alignImages:fewMatches', ...
-                ['Only %d feature matches found — falling back to ' ...
-                 'intensity-based registration.'], size(pairs, 1));
-            [movingReg, tform] = alignImages(moving, fixed, ...
-                'Method', 'intensity', ...
-                'Transform', opt.Transform, ...
-                'ShowPlot',  showPlot);
-            return;
-        end
-
-        mM = vM(pairs(:,1));
-        mF = vF(pairs(:,2));
-
-        % estimateGeometricTransform2D was renamed in R2022b; handle both.
-        try
-            [tform, ~, ~] = estimateGeometricTransform2D( ...
-                mM, mF, opt.Transform, 'MaxDistance', 6, 'Confidence', 99.5);
-        catch
-            [tform, ~, ~] = estgeotform2d( ...
-                mM, mF, opt.Transform, 'MaxDistance', 6, 'Confidence', 99.5);
-        end
-
-        if showPlot
-            figure('Name', 'Feature Matches', 'NumberTitle', 'off');
-            showMatchedFeatures(fixedE, movingE, mF, mM, 'montage');
-            title(sprintf('Feature matches used for %s registration', opt.Transform));
-        end
 end
 
 % ── Step 5: Apply transform to original image ─────────────────────────────────
@@ -256,7 +208,7 @@ function Ie = enhanceTissue(I, mask)
 %
 %   CLAHE (Contrast-Limited Adaptive Histogram Equalisation) amplifies
 %   the local texture of trabeculae and vessels so the registration
-%   optimizer and SURF detector have sharper gradients to lock onto.
+%   optimizer has sharper gradients to lock onto.
 %   Background pixels are zeroed to prevent them from anchoring the fit.
     Ie = adapthisteq(I, 'ClipLimit', 0.03, 'NumTiles', [8 8]);
     Ie = Ie .* single(mask);    % zero background — tissue only
