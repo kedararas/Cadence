@@ -5,6 +5,103 @@ when you publish, and attach the platform installer/DMG as a release asset.
 
 ---
 
+## v1.0.3 — macOS (Apple Silicon) + Windows
+
+The release used for the revised CADENCE manuscript. It is the first public
+release since v1.0.1. The v1.0.2 tag marked an internal batch-tools update and
+had no public release; its changes are included here. Both platforms are built
+from the same commit.
+
+**Install**
+
+| Platform | Download | MATLAB Runtime R2025b |
+|---|---|---|
+| **macOS, Apple Silicon** (M1–M4) | `CADENCE-1.0.3-AppleSilicon.dmg` | install first — variant **macOS Apple silicon** |
+| **Windows 10/11, 64-bit** | `CADENCE_Installer_Windows.exe` | downloaded by the installer if missing |
+
+- **macOS:** install the free MATLAB Runtime R2025b
+  (https://www.mathworks.com/products/compiler/matlab-runtime.html), open the DMG
+  and drag **CADENCE** to Applications. The build is code-signed and notarized by
+  Apple, so it opens normally.
+- **Windows:** run `CADENCE_Installer_Windows.exe`; it installs CADENCE and, if
+  needed, downloads the MATLAB Runtime R2025b. The installer is **not
+  code-signed**, so Windows SmartScreen shows "Windows protected your PC" —
+  choose **More info → Run anyway**.
+
+**Changes since v1.0.1, apps.** All three change extracted values (*results*).
+Re-condition before combining results across versions.
+
+- **Signal Conditioning, SVD denoising (*results*):** the default rank goes from
+  8 to 15. On synthetic tissue with known APD, rank 8 exaggerated small
+  (≤ 3 px) APD islands by about 7 ms and shrank an 8 px island by about 5 ms.
+  Rank 15 kept island errors within about 3 ms, with no added noise away from
+  the islands. The rank used is saved in `CAM<n>_svd_rank`.
+- **Signal Conditioning, SVD denoising (*results*):** camera row noise is now
+  removed (destriping, on by default). This is the per-row, per-frame CMOS
+  offset that shows as horizontal stripes in frames and maps.
+  - It is estimated from background pixels, which are found automatically.
+  - Only the row-to-row part is subtracted, so fluorescence scattered from the
+    heart into the background is not taken out of the tissue signal.
+  - On test recordings it left no measurable APD or activation-time shift.
+- **Signal Conditioning, motion correction (*results*, only with motion
+  correction on):** the tracker's local normalization goes from 8 to 4 px.
+  - Ground truth was a contraction added to an uncoupled recording.
+  - At 8 px, about a third of the motion artifact stayed in bright,
+    high-gradient regions (APD80 95th-percentile error 104 ms with 6 px motion).
+  - At 4 px the error was 15 ms at the 95th percentile and 2 ms at the median.
+  - Results on motion-free and real contracting-heart recordings were no worse.
+
+**Changes since v1.0.1, batch tools** (`batch_extraction_helper/`; the apps
+are unaffected unless stated)
+
+- **Hybrid temporal filter:**
+  - Conditioning runs at 100 Hz and stores a 50 Hz ensemble average alongside.
+  - AP/Ca rise times and DF/RI/OI come from the 100 Hz data; every other
+    metric comes from the 50 Hz data.
+  - It is the batch UI default. The command-line default stays at the app's
+    50 Hz.
+  - A resumed run never mixes filters: files and rows made with another filter
+    are redone.
+- **Rhythm-aware extraction:**
+  - Each recording is classified as paced, uncaptured or arrhythmia from its
+    data. The file-name tag is used only as a hint.
+  - Arrhythmia recordings get voltage DF/RI/OI and, optionally, phase,
+    wavefront and rotor dynamics in a new Arrhythmia sheet.
+  - Lost capture and conduction block are not counted as arrhythmia.
+  - Overrides go in `cadence_rhythm_overrides.csv` or the UI's RHYTHM menu.
+- **Polarity:** cameras judged only by signal shape take their session's
+  orientation. When a calcium camera is present, the voltage polarity is also
+  checked from the per-pixel Vm–Ca lag.
+- **SVD:** the rank-15 default and the `Destripe` option (default on) match the
+  app. Their provenance is saved as `CAM<n>_svd_rank` and
+  `CAM<n>_destripe_rows`.
+- **Masks option:** a user tissue mask per camera replaces the adaptive SNR
+  mask, as a drawn ROI does in Feature Extraction.
+- **Condition parser:** concentration-tagged drug files (for example
+  `0.5uMIP`, `3uMIP`, `ISO100nM`) are now read as IP. Before, they had a blank
+  condition and were summarized with baseline. VEH and OLDISO are now their
+  own conditions, and there is a new `Concentration_nM` column.
+  - Per-metric sheets no longer merge (and silently drop) conditions of one
+    experiment.
+- **Summary columns:**
+  - ZT is derived from the labelled clock (lights on 06:00 by default).
+  - Acquisition time comes from the raw header.
+  - Batch CSVs are read with fixed text columns.
+- **Robustness:**
+  - A truncated secondary camera file no longer fails the whole recording.
+  - The run stops with one clear message when the output disk is full, CSVs
+    are written safely, and a recording whose metrics file exists is adopted
+    rather than extracted again.
+- **Metric labels:** per-beat APD and CaTD are now labelled as using different
+  reference levels from the ensemble values.
+
+**Other**
+
+- The README cites the bioRxiv preprint.
+- New `packaging/export_source.sh` builds a clean internal distribution folder.
+
+---
+
 ## v1.0.1 — macOS (Apple Silicon) + Windows
 
 Bug-fix release in the 1.0 series, and the first Windows build. Both platforms
