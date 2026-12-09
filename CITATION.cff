@@ -18,7 +18,7 @@ repository-code: "https://github.com/kedararas/Cadence"
 url: "https://github.com/kedararas/Cadence"
 license: MIT
 version: "1.0.3"            # update to match each release/tag
-date-released: "2026-12-03" # update on release
+date-released: "2026-12-09" # update on release
 keywords:
   - cardiac electrophysiology
   - optical mapping
@@ -29,9 +29,12 @@ keywords:
   - rotor dynamics
   - MATLAB
 # --- Software archive DOI (the CODE itself) ---
-# Version DOI: this specific v1.0.1 archive (Zenodo record created 2026-09-30).
-doi: "10.5281/zenodo.23067078"
+# Version DOI: this specific v1.0.3 archive (Zenodo record created 2026-12-09).
+doi: "10.5281/zenodo.25020338"
 identifiers:
+  - type: doi
+    value: "10.5281/zenodo.25020338"
+    description: "Archived software release (v1.0.3)"
   - type: doi
     value: "10.5281/zenodo.23067078"
     description: "Archived software release (v1.0.1)"
