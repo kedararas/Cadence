@@ -20,12 +20,23 @@ five module `.mlapp` files, all helper folders (`utils/`, `*_helper/`,
 
 ## 3. Build
 
-**Scripted (recommended, used for v1.0.1):** from the repo folder in MATLAB on
-Windows, run `cd packaging; build_windows('1.0.1')`. It puts only the source
-folders on the path, bundles the helper folders explicitly (the automatic
-dependency scan missed `GSDconverter_BVW` on Windows), uses the square icon, and
-reports the build-log checks. Output goes to `C:\CADENCE_build`. The macOS
-compiler tasks in `Cadence2026.prj` do not open on Windows.
+**Scripted (recommended, used for v1.0.1 and v1.0.3):** in MATLAB on Windows,
+run `cd packaging; build_windows('1.0.3')`.
+- **Source:** in a git checkout it builds from the release tag (`v1.0.3`) via
+  `git archive`, not from the working copy, so later commits never reach the
+  build. Run `git fetch --tags` first. Without git, point `'Repo'` at a folder
+  exported with `packaging/export_source.sh --ref v1.0.3`.
+- **Check first:** `build_windows('1.0.3', [], 'DryRun', true)` runs the source
+  and path checks without compiling.
+- It puts only the source folders on the path, bundles the six helper folders
+  explicitly (the automatic dependency scan missed `GSDconverter_BVW` on
+  Windows), and uses the square icon.
+- It reports the build-log checks, compares the required Runtime products with
+  the macOS build, and prints the installer's SHA-256. It also writes
+  `BUILD_INFO.txt`.
+- Output goes to `C:\CADENCE_build` (`build\`, `package\`, `src\`).
+
+The macOS compiler tasks in `Cadence2026.prj` do not open on Windows.
 
 If File Explorer still shows a default icon for `CADENCE.exe` after a rebuild,
 it is the icon cache: copy the file to a new name to see the real icon.
