@@ -49,7 +49,7 @@ while [ $# -gt 0 ]; do
 done
 
 cd "$REPO"
-COMMIT="$(git rev-parse --short "$REF")"
+COMMIT="$(git rev-parse --short "$REF^{commit}")"
 VERSION="$(git show "$REF:CITATION.cff" | sed -n 's/^version: *"\([^"]*\)".*/\1/p')"
 [ -n "$VERSION" ] || { echo "Could not read version from CITATION.cff at $REF" >&2; exit 1; }
 if [ "$REF" = "HEAD" ] && [ -n "$(git status --porcelain --untracked-files=no)" ]; then
