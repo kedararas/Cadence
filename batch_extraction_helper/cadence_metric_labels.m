@@ -55,6 +55,7 @@ function [L, arr] = cadence_metric_labels()
     'alt_sig_frac_v',    'Alternans significant fraction (V)',   'scalar: fraction of tissue pixels with APD80 ratio > 0.10 and paired-t p < 0.05';
     'concordance_v',     'Alternans concordance ratio (V)',      'scalar substrate.concordance_ratio: fraction of significant pixels in the majority phase (< 0.80 = discordant)';
     'apd_gradient_v',    'APD spatial gradient (V)',             'substrate.gradient_mag: Sobel gradient of the mean APD map (ms/px)';
+    'apd_disp_v',        'APD spatial dispersion (V) [ms]',      'scalar substrate.apd_disp_global: SD of the beat-mean APD map over pixels with a valid alternans estimate';
     'restitution_v',     'APD restitution slope (V)',            'substrate.restitution_map: local dAPD/dDI from odd/even beat pairs';
     % ---- calcium alternans -------------------------------------------------
     'ca_amp_alt_ratio',  'CaT amplitude alternans ratio (Ca)',   'analyzeCaTransientAlternans amp_ratio_map';

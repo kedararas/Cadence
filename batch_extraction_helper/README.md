@@ -465,6 +465,25 @@ downstream questions:
   refractory period; the first CL below it that drops to ≈0.5 marks loss of
   capture.
 
+**APD spatial dispersion (V) [ms]** (`apd_disp_v`) is the substrate's
+`apd_disp_global`: one standard deviation, across pixels, of the beat-mean APD
+map. It is not the same as **APD spatial gradient (V)** (`apd_gradient_v`),
+which is the median of the per-pixel Sobel gradient magnitude of that map
+(local steepness, ms/px). Dispersion says how spread out APD is across the
+whole map; gradient says how steeply it changes between neighbouring pixels.
+Two cautions when comparing it with **APD (V)** (`apd_v`):
+
+- It uses the beat-mean APD map (`apd_mean_map`, the mean of the per-beat APD
+  maps), not the ensemble-average map that `apd_v` is read from.
+- Its pixels are those with a valid alternans estimate as well as a positive
+  mean APD (`~isnan(apd_alt) & ~isnan(apd_mean_map) & apd_mean_map > 0`). That
+  is a stricter set than the one `apd_valid_frac_v` describes.
+
+The value has always been in `*-metrics.mat` (`substrate.apd_disp_global`), so
+existing metrics files give it without re-extraction. Summaries written before
+the column was added lack it; a byte-for-byte comparison with an older
+medians CSV shows one extra column.
+
 Note that the restitution slope, APD gradient and concordance columns are
 voltage (APD vs diastolic interval) quantities by definition; CADENCE computes
 no calcium restitution. The calcium alternans columns (CaT amplitude, CaTD50/80

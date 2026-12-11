@@ -290,6 +290,7 @@ function [vals, labels] = cadence_recording_medians(d, varargin)
         vals.apd_alt_ratio_v = nanmed(fld(sub, 'alt_ratio_map'));
         vals.alt_phase_v     = nanmed(fld(sub, 'phase_map'));
         vals.apd_gradient_v  = nanmed(fld(sub, 'gradient_mag'));
+        vals.apd_disp_v      = scalar(fld(sub, 'apd_disp_global'));
         vals.restitution_v   = nanmed(fld(sub, 'restitution_map'));
         vals.concordance_v   = scalar(fld(sub, 'concordance_ratio'));
         vals.ca_ap_coupling  = nanmed(fld(sub, 'coupling_map'));
