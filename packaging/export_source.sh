@@ -10,6 +10,13 @@
 #   packaging/export_source.sh --out /Volumes/USB    # write somewhere else
 #   packaging/export_source.sh --no-batch            # leave out the internal batch tools
 #   packaging/export_source.sh --no-installers       # source only
+#   packaging/export_source.sh --version 1.0.4       # label an internal build
+#
+# --version names the export (CADENCE_v<label>) without touching CITATION.cff,
+# which keeps the version of the last PUBLIC release (and its DOI). Use it for
+# internal builds between public releases, e.g. v1.0.4 = v1.0.3 apps + newer
+# batch tools. The installers copied are still the ones for the CITATION.cff
+# version (the apps that version shipped); EXPORT_INFO.txt says so.
 #
 # Output
 #   CADENCE_v<version>/
@@ -36,6 +43,7 @@ REF="HEAD"
 OUT="$HOME/Desktop"
 WITH_BATCH=1
 WITH_INSTALLERS=1
+LABEL=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --ref) REF="$2"; shift 2 ;;
@@ -43,6 +51,7 @@ while [ $# -gt 0 ]; do
     --no-batch) WITH_BATCH=0; shift ;;
     --with-batch) WITH_BATCH=1; shift ;;   # default; kept for compatibility
     --no-installers) WITH_INSTALLERS=0; shift ;;
+    --version) LABEL="$2"; shift 2 ;;
     -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 1 ;;
   esac
@@ -52,6 +61,8 @@ cd "$REPO"
 COMMIT="$(git rev-parse --short "$REF^{commit}")"
 VERSION="$(git show "$REF:CITATION.cff" | sed -n 's/^version: *"\([^"]*\)".*/\1/p')"
 [ -n "$VERSION" ] || { echo "Could not read version from CITATION.cff at $REF" >&2; exit 1; }
+APP_VERSION="$VERSION"                 # the public release the apps and installers belong to
+[ -n "$LABEL" ] && VERSION="${LABEL#v}"
 if [ "$REF" = "HEAD" ] && [ -n "$(git status --porcelain --untracked-files=no)" ]; then
   echo "NOTE: uncommitted changes exist; they are NOT in the export (it uses committed files)." >&2
 fi
@@ -89,11 +100,21 @@ git archive --format=tar "$REF" -- "${PATHS[@]}" | tar -x -C "$DEST/source"
 INST=()
 if [ "$WITH_INSTALLERS" = 1 ]; then
   mkdir -p "$DEST/installers"
-  for f in "distribution/macos-apple-silicon/CADENCE-$VERSION-AppleSilicon.dmg" \
-           "distribution/windows/CADENCE_Installer_Windows.exe"; do
-    if [ -f "$f" ]; then cp "$f" "$DEST/installers/"; INST+=("$(basename "$f")")
+  # Prefer the per-release folder distribution/v<version>/ (the Windows
+  # installer's name carries no version, so an unversioned one may be stale).
+  V="distribution/v$APP_VERSION"
+  MAC="$V/macos-apple-silicon/CADENCE-$APP_VERSION-AppleSilicon.dmg"
+  [ -f "$MAC" ] || MAC="distribution/macos-apple-silicon/CADENCE-$APP_VERSION-AppleSilicon.dmg"
+  WIN="$V/windows/CADENCE_Installer_Windows.exe"
+  if [ ! -f "$WIN" ]; then
+    WIN="distribution/windows/CADENCE_Installer_Windows.exe"
+    [ -f "$WIN" ] && echo "WARNING: no $V/windows/; using the unversioned $WIN, which may be from an older release" >&2
+  fi
+  for f in "$MAC" "$WIN"; do
+    if [ -f "$f" ]; then cp "$f" "$DEST/installers/"; INST+=("$f")
     else echo "WARNING: installer not found, skipped: $f" >&2; fi
   done
+  [ -f "$V/windows/BUILD_INFO.txt" ] && cp "$V/windows/BUILD_INFO.txt" "$DEST/installers/WINDOWS_BUILD_INFO.txt"
 fi
 
 # ---- record what this is -------------------------------------------------------
@@ -101,6 +122,10 @@ fi
   echo "CADENCE v$VERSION — portable export"
   echo "Exported : $(date '+%Y-%m-%d %H:%M')"
   echo "Git ref  : $REF (commit $COMMIT)"
+  if [ "$VERSION" != "$APP_VERSION" ]; then
+    echo "Internal : label v$VERSION; CITATION.cff and the installers are v$APP_VERSION"
+    echo "           (the last public release). See RELEASE_NOTES.md, v$VERSION."
+  fi
   echo "Batch tools included: $([ "$WITH_BATCH" = 1 ] && echo yes || echo no)"
   echo
   echo "source/      MATLAB root. In MATLAB: cd to this folder, then"
