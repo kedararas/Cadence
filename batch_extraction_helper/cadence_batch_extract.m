@@ -101,6 +101,36 @@ function T = cadence_batch_extract(input_root, output_root, varargin)
 %                    skipped by Resume but have no PDF yet get one rendered
 %                    from their saved metrics file, without re-extraction.
 %                    Default false.
+%     'MaskRoot'     folder of hand-drawn tissue masks (cadence_draw_masks;
+%                    file layout in cadence_user_masks).  Default '' = none.
+%                    cadence_batch_pipeline passes <processed_root>/masks.
+%     'UserMasks'    'use' (default): a recording whose experiment (or the
+%                      recording itself) has a mask file for a camera is
+%                      extracted with that mask in place of the adaptive SNR
+%                      mask; cameras without one keep the adaptive mask.
+%                    'require': as 'use', but a recording with a voltage or
+%                      calcium camera that has no mask file (drawn, or the
+%                      automatic choice recorded in cadence_draw_masks) FAILS
+%                      instead of falling back to the adaptive mask.
+%                    'off': adaptive SNR mask everywhere (as before v1.0.4).
+%                    The medians CSV records what was used ('Mask': e.g.
+%                    "CAM1 drawn exp 2026-12-18 10:21:07", or "adaptive") and
+%                    how well the outline fits this recording ('Mask_fit':
+%                    shift of the heart and edge-image correlation before /
+%                    after it; CHECK = moved and not explained by a shift).  Resume redoes a recording
+%                    whose mask changed since it was extracted (drawn,
+%                    redrawn, removed, or UserMasks switched).  The metrics
+%                    file carries the same in cmos_all_data.user_mask.
+%     'MaskAlign'    true (default): when a recording's background frame is the
+%                    mask's frame moved (the heart drifted between recordings:
+%                    5-6 px in two of three test experiments), the outline is
+%                    moved with it, by whole pixels, before extraction.  Only
+%                    when the shift explains the difference (cadence_user_masks
+%                    'fit': edge images match after it, r >= 0.9 and better
+%                    than before); otherwise the outline is used as drawn and
+%                    a WARNING is logged.  Rotation or a new
+%                    view is never corrected: draw that recording its own mask.
+%                    false: never move; a shift >= 8 px is a WARNING.
 %     'ExpectFilter' medians 'Filter' label the run is meant to produce, e.g.
 %                    "hybrid 100/50 Hz" or "50 Hz" (cadence_batch_pipeline
 %                    sets it).  Resume then redoes recordings extracted with a
@@ -139,11 +169,16 @@ function T = cadence_batch_extract(input_root, output_root, varargin)
     p.addParameter('ShouldStop', [], @(x) isempty(x) || isa(x, 'function_handle'));
     p.addParameter('SaveMapsPDF', false, @islogical);
     p.addParameter('ExpectFilter', '', @(x) ischar(x) || isstring(x));
+    p.addParameter('MaskRoot', '', @(x) ischar(x) || isstring(x));
+    p.addParameter('UserMasks', 'use', @(x) any(strcmpi(char(x), {'use', 'require', 'off'})));
+    p.addParameter('MaskAlign', true, @islogical);
     p.parse(varargin{:});
     o = p.Results;
     o.Folders = cellstr(o.Folders);  o.Files = cellstr(o.Files);
     o.Folders = o.Folders(~cellfun(@isempty, o.Folders));
     o.Files   = o.Files(~cellfun(@isempty, o.Files));
+    o.MaskRoot = char(o.MaskRoot);  o.UserMasks = lower(char(o.UserMasks));
+    if isempty(o.MaskRoot), o.UserMasks = 'off'; end
 
     input_root  = char(input_root);
     output_root = char(output_root);
@@ -229,7 +264,10 @@ function T = cadence_batch_extract(input_root, output_root, varargin)
     % (ExtractOpts.ArrDynamics = false) is redone by a run that has them on.
     want_dyn = ~isfield(o.ExtractOpts, 'ArrDynamics') || o.ExtractOpts.ArrDynamics;
     dyn_ok = @(b) ~want_dyn || ismissing(string(b)) || ~contains(string(b), dyn_tag());
-    todo = false(numel(jobs), 1);  refilter = 0;  redyn = 0;
+    % And a recording extracted with another mask than the one on disk now.
+    mask_want = @(job) expected_mask(o, job);
+    mask_ok = @(have, job) mask_norm(have) == mask_want(job);
+    todo = false(numel(jobs), 1);  refilter = 0;  redyn = 0;  remask = 0;
     adopt = false(numel(jobs), 1);        % metrics file on disk but no row: summarize it, do not re-extract
     for j = 1:numel(jobs)
         r = find_row(jobs(j));
@@ -238,6 +276,8 @@ function T = cadence_batch_extract(input_root, output_root, varargin)
             already = false;  refilter = refilter + 1;
         elseif already && ~dyn_ok(rows{r}.Rhythm_basis)
             already = false;  redyn = redyn + 1;
+        elseif already && ~mask_ok(get_row(rows{r}, 'Mask'), jobs(j))
+            already = false;  remask = remask + 1;
         end
         todo(j) = ~(o.Resume && already);
         adopt(j) = o.Resume && isempty(r) && isfile(jobs(j).metrics_file);
@@ -249,6 +289,9 @@ function T = cadence_batch_extract(input_root, output_root, varargin)
     end
     if o.Resume && refilter > 0
         note(sprintf('%d of them were extracted with a different filter than %s and are redone', refilter, expect));
+    end
+    if o.Resume && remask > 0
+        note(sprintf('%d of them were extracted with another tissue mask than the one on disk now and are redone', remask));
     end
     if o.Resume && redyn > 0
         note(sprintf('%d of them were extracted without the arrhythmia dynamics and are redone with them', redyn));
@@ -315,7 +358,7 @@ function T = cadence_batch_extract(input_root, output_root, varargin)
         row.Name_tag = double(~isempty(o.ArrhythmiaPattern) && ~isempty(regexp(job.file, o.ArrhythmiaPattern, 'once')));
         disk_full = false;
         if adopt(j)
-            [done, row, Tc] = adopt_metrics(job, row, filter_ok, dyn_ok, logf);
+            [done, row, Tc] = adopt_metrics(job, row, filter_ok, dyn_ok, @(lab) mask_ok(lab, job), logf);
             if done
                 row.Elapsed_s = round(toc(t_all));
                 [rows, done_sources, done_metrics, Tcam] = keep_row(rows, done_sources, done_metrics, Tcam, row, Tc, job, find_row);
@@ -349,6 +392,7 @@ function T = cadence_batch_extract(input_root, output_root, varargin)
             eo.NameTag = ~isempty(o.ArrhythmiaPattern) && ~isempty(regexp(job.file, o.ArrhythmiaPattern, 'once'));
             ov = override_for(overrides, job.file);
             if ~isempty(ov), eo.Rhythm = ov; logf(sprintf('   rhythm override: %s', ov)); end
+            [eo, d, row] = apply_user_masks(o, job, d, eo, row, logf);
             [d, st] = cadence_extract_features(d, eo);
             row.Features = string(strjoin(st.features, ' '));
             if isfield(d, 'rhythm')
@@ -597,7 +641,8 @@ function [names, types] = row_schema()
     mets = [L(:,1), repmat({'double'}, size(L,1), 1)];
     tail  = {'Features','string'; 'Errors','string'; 'Elapsed_s','double'; 'Extracted_on','string'; ...
              'Maps_pdf','string'; 'Filter','string'; ...
-             'Rhythm','string'; 'Capture','string'; 'Rhythm_basis','string'; 'Name_tag','double'};
+             'Rhythm','string'; 'Capture','string'; 'Rhythm_basis','string'; 'Name_tag','double'; ...
+             'Mask','string'; 'Mask_fit','string'};
     all = [meta; mets; tail];
     names = all(:,1);  types = all(:,2);
 end
@@ -753,7 +798,7 @@ function [rows, done_sources, done_metrics, Tcam] = keep_row(rows, done_sources,
     Tcam = [Tcam(~old, :); Tc];
 end
 
-function [done, row, Tc] = adopt_metrics(job, row, filter_ok, dyn_ok, logf)
+function [done, row, Tc] = adopt_metrics(job, row, filter_ok, dyn_ok, mask_ok, logf)
 % A metrics file exists but the medians CSV has no row for it (the CSV was
 % lost, or truncated by a full disk).  Read the saved file and fill the row
 % from it: seconds instead of a re-extraction.  done = false (extract it
@@ -780,6 +825,13 @@ function [done, row, Tc] = adopt_metrics(job, row, filter_ok, dyn_ok, logf)
         end
         if ~dyn_ok(row.Rhythm_basis)
             logf('   existing metrics file skipped the arrhythmia dynamics: extracting again');  return;
+        end
+        row.Mask = "adaptive";  row.Mask_fit = "";
+        if isfield(d, 'user_mask') && isstruct(d.user_mask)
+            row.Mask = string(d.user_mask.label);  row.Mask_fit = string(d.user_mask.fit_text);
+        end
+        if ~mask_ok(row.Mask)
+            logf(sprintf('   existing metrics file was made with mask "%s": extracting again', row.Mask));  return;
         end
         vals = cadence_recording_medians(d);
         fn = fieldnames(vals);
@@ -843,6 +895,96 @@ function rows = table_to_rows(T)
     end
 end
 
+% =========================================================================
+%  Hand-drawn tissue masks (cadence_draw_masks / cadence_user_masks)
+% =========================================================================
+function lab = expected_mask(o, job)
+    if strcmp(o.UserMasks, 'off'), lab = "adaptive";
+    else, lab = cadence_user_masks('label', o.MaskRoot, job); end
+end
+
+function lab = mask_norm(lab)
+% rows from before the Mask column were extracted with the adaptive mask
+    lab = string(lab);
+    if ismissing(lab) || lab == "", lab = "adaptive"; end
+end
+
+function v = get_row(r, f)
+    if isfield(r, f), v = r.(f); else, v = ""; end
+end
+
+function [eo, d, row] = apply_user_masks(o, job, d, eo, row, logf)
+% Put the recording's mask files into ExtractOpts.Masks, check that each
+% outline still sits on the heart (background frame vs the frame it was drawn
+% on), and record what was used in the row and in d.user_mask.
+    row.Mask = "adaptive";  row.Mask_fit = "";
+    d.user_mask = struct('label', 'adaptive', 'fit_text', '', 'cams', []);
+    if strcmp(o.UserMasks, 'off'), return; end
+    ncam = double(d.num_files);
+    M = cadence_user_masks('lookup', o.MaskRoot, job, ncam);
+    if strcmp(o.UserMasks, 'require')
+        roles = role_cams(eo, ncam);
+        have = [M.cams.cam];
+        miss = setdiff(roles, have);
+        if ~isempty(miss)
+            error('cadence_batch_extract:noMask', ['no tissue mask for CAM%s of experiment "%s" ' ...
+                '(draw it with cadence_draw_masks, or record the automatic choice there; or run with UserMasks ''use'')'], ...
+                strjoin(arrayfun(@num2str, miss, 'UniformOutput', false), ', CAM'), cadence_user_masks('group', job));
+        end
+    end
+    fits = {};
+    cams = M.cams;
+    for k = 1:numel(cams)
+        c = cams(k).cam;
+        img = [];
+        for f = {sprintf('CAM%d_raw_image', c), sprintf('CAM%d_image', c)}
+            if isfield(d, f{1}) && ~isempty(d.(f{1})), img = double(d.(f{1})); break; end
+        end
+        F = cadence_user_masks('fit', cams(k).reference_background, img);
+        here = strcmp(cams(k).recording, cadence_user_masks('reckey', job));
+        cams(k).moved_px = [0 0];
+        if strcmp(cams(k).mode, 'drawn')
+            if here
+                logf(sprintf('   CAM%d: hand-drawn %s mask (drawn on this recording, %s)', c, cams(k).scope, cams(k).drawn_on));
+                ftxt = 'drawn here';
+            else
+                ftxt = F.text;
+                if o.MaskAlign && F.alignable && ~isempty(M.masks{c})
+                    M.masks{c} = cadence_user_masks('shift', M.masks{c}, F.shift_px);
+                    cams(k).moved_px = F.shift_px;
+                    ftxt = sprintf('%s; outline moved %+d/%+d px', F.text, F.shift_px);
+                end
+                logf(sprintf('   CAM%d: hand-drawn %s mask (drawn on %s, %s); fit: %s', c, cams(k).scope, ...
+                    cams(k).recording, cams(k).drawn_on, ftxt));
+                if F.moved
+                    logf(sprintf(['   WARNING CAM%d: the heart MOVED since the mask was drawn (%s): repositioned, ' ...
+                        'knocked, or another view? The outline is used as drawn. Give this recording its own mask ' ...
+                        '(cadence_draw_masks: pick it, "this recording only", draw, Save) and run again.'], c, F.text));
+                end
+            end
+            cams(k).fit = F;
+            fits{end+1} = sprintf('CAM%d %s', c, ftxt); %#ok<AGROW>
+        else
+            logf(sprintf('   CAM%d: automatic (SNR) mask, chosen in cadence_draw_masks (%s)', c, cams(k).drawn_on));
+        end
+    end
+    eo.Masks = M.masks;
+    row.Mask = M.label;  row.Mask_fit = string(strjoin(fits, '; '));
+    cams = rmfield(cams, 'reference_background');
+    d.user_mask = struct('label', char(M.label), 'fit_text', char(row.Mask_fit), 'cams', cams, ...
+                         'mask_root', o.MaskRoot, 'mode', o.UserMasks);
+end
+
+function c = role_cams(eo, ncam)
+% the cameras extraction will use (cadence_extract_features defaults: CAM1
+% voltage, CAM2 calcium when there are two or more cameras)
+    v = 1;  ca = [];
+    if isfield(eo, 'VoltageCams'), v = eo.VoltageCams; end
+    if isfield(eo, 'CalciumCams'), ca = eo.CalciumCams; elseif ncam >= 2, ca = 2; end
+    c = unique([v(:)', ca(:)']);
+    c = c(c <= ncam);
+end
+
 function log_line(fid, s, log_fcn)
     if nargin < 3, log_fcn = []; end
     if fid > 0, line = sprintf('%s  %s', datestr(now, 'HH:MM:SS'), s); else, line = s; end
@@ -852,3 +994,4 @@ function log_line(fid, s, log_fcn)
         try, log_fcn(line); catch, end     % a broken console must not stop the batch
     end
 end
+

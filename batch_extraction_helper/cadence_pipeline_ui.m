@@ -25,6 +25,12 @@ function fig = cadence_pipeline_ui()
 %             and arrhythmia dynamics: untick to give arrhythmia recordings
 %             DF/RI/OI only, skipping the ~5-7 min/recording wavefront and
 %             rotor tracking)
+%   DRAW TISSUE MASKS (STEP 1) opens cadence_draw_masks on the raw folder:
+%   one hand-drawn outline per experiment (the folder holding the recording
+%   folders) and camera, saved in <processed>/masks.  Draw them all, then run:
+%   STEP 4 TISSUE MASK = DRAWN (REQUIRED) refuses to start while one is
+%   missing, DRAWN IF AVAILABLE uses those that exist, AUTOMATIC (SNR) ignores
+%   them.
 %   RUN PIPELINE runs cadence_batch_pipeline with those settings; every
 %   console line of the batch is echoed in the text area (newest on top, as
 %   in the other modules) and STOP ends the run before the next recording,
@@ -41,9 +47,9 @@ function fig = cadence_pipeline_ui()
     black = [0 0 0]; white = [1 1 1]; blue = [0 0.4471 0.7412];
 
     fig = uifigure('Name', 'Cadence - Batch Pipeline (raw -> converted -> conditioned -> metrics)', ...
-                   'Position', [300 60 1240 972], 'Visible', 'off');
+                   'Position', [300 40 1240 1004], 'Visible', 'off');
     g = uigridlayout(fig, [6 1]);
-    g.RowHeight = {250, 78, 78, 294, 48, '1x'};
+    g.RowHeight = {250, 78, 78, 326, 48, '1x'};
     g.Padding = [8 8 8 8];  g.RowSpacing = 8;
     h = struct();
 
@@ -51,8 +57,8 @@ function fig = cadence_pipeline_ui()
     p1 = uipanel(g, 'Title', 'STEP 1: SELECT RAW DATA PARENT FOLDER (sub-folders holding .tif or .gsh/.gsd camera files)', ...
                  'FontWeight', 'bold');
     p1.Layout.Row = 1;
-    g1 = uigridlayout(p1, [3 3]);
-    g1.RowHeight = {26, '1x', 26};  g1.ColumnWidth = {'1x', 190, 190};  g1.Padding = [6 6 6 6];
+    g1 = uigridlayout(p1, [3 4]);
+    g1.RowHeight = {26, '1x', 26};  g1.ColumnWidth = {'1x', 190, 190, 210};  g1.Padding = [6 6 6 6];
     h.RawField = uieditfield(g1, 'text', 'Placeholder', 'raw data parent folder', ...
                              'ValueChangedFcn', @(s, e) refresh_list(fig));
     h.RawField.Layout.Row = 1;  h.RawField.Layout.Column = 1;
@@ -62,8 +68,11 @@ function fig = cadence_pipeline_ui()
     h.RefreshButton = uibutton(g1, 'push', 'Text', 'REFRESH FOLDER LIST', 'BackgroundColor', black, 'FontColor', white, ...
                                'ButtonPushedFcn', @(s, e) refresh_list(fig));
     h.RefreshButton.Layout.Row = 1;  h.RefreshButton.Layout.Column = 3;
+    h.MaskButton = uibutton(g1, 'push', 'Text', 'DRAW TISSUE MASKS', 'BackgroundColor', blue, 'FontColor', white, ...
+                            'FontWeight', 'bold', 'ButtonPushedFcn', @(s, e) draw_masks_pressed(fig));
+    h.MaskButton.Layout.Row = 1;  h.MaskButton.Layout.Column = 4;
     h.FolderList = uilistbox(g1, 'Items', {}, 'Value', {}, 'Multiselect', 'on');
-    h.FolderList.Layout.Row = 2;  h.FolderList.Layout.Column = [1 3];
+    h.FolderList.Layout.Row = 2;  h.FolderList.Layout.Column = [1 4];
     lbl = uilabel(g1, 'Text', ['Sub-folders to process (each with everything below it). ' ...
                   'Select none to process the whole tree.']);
     lbl.Layout.Row = 3;  lbl.Layout.Column = 1;
@@ -71,6 +80,8 @@ function fig = cadence_pipeline_ui()
     lbl.Layout.Row = 3;  lbl.Layout.Column = 2;
     h.FsField = uieditfield(g1, 'numeric', 'Value', 1000, 'Limits', [1 Inf], 'FontWeight', 'bold');
     h.FsField.Layout.Row = 3;  h.FsField.Layout.Column = 3;
+    lbl = uilabel(g1, 'Text', 'one outline per experiment + camera', 'HorizontalAlignment', 'center');
+    lbl.Layout.Row = 3;  lbl.Layout.Column = 4;
 
     % ---- STEP 2 / 3: processed and metrics folders ------------------------------
     [h.ProcField, h.ProcButton] = dir_row(g, 2, ...
@@ -86,8 +97,8 @@ function fig = cadence_pipeline_ui()
     p4 = uipanel(g, 'Title', 'STEP 4: SIGNAL CONDITIONING SETTINGS (defaults = recommended), EXTRACTION AND RUN OPTIONS', ...
                  'FontWeight', 'bold');
     p4.Layout.Row = 4;
-    g4 = uigridlayout(p4, [7 8]);
-    g4.RowHeight = {26, 26, 26, 26, 26, 26, 26};  g4.ColumnWidth = {'1x', 100, '1x', 100, '1x', 100, '1x', 100};
+    g4 = uigridlayout(p4, [8 8]);
+    g4.RowHeight = {26, 26, 26, 26, 26, 26, 26, 26};  g4.ColumnWidth = {'1x', 100, '1x', 100, '1x', 100, '1x', 100};
     g4.Padding = [6 6 6 6];
     h.SVD      = dd(g4, 1, 1, 'A) SVD DENOISING', {'YES', 'NO'}, 'YES');
     h.Binning  = dd(g4, 1, 3, 'B) BINNING', {'NO', 'YES'}, 'NO');
@@ -132,6 +143,13 @@ function fig = cadence_pipeline_ui()
     for k = 1:4
         h.Pol(k) = dd(g4, 7, 2*k - 1, sprintf('CAM%d POLARITY', k), pol, 'BY SIGNAL TYPE');
     end
+    % Tissue mask: the hand-drawn outlines from DRAW TISSUE MASKS (STEP 1), or the
+    % adaptive SNR mask.  REQUIRED stops before anything runs if one is missing.
+    h.Mask = dd(g4, 8, 1, 'TISSUE MASK', {'DRAWN IF AVAILABLE', 'DRAWN (REQUIRED)', 'AUTOMATIC (SNR)'}, 'DRAWN IF AVAILABLE');
+    h.Mask.Layout.Column = [2 3];
+    lbl = uilabel(g4, 'Text', ['DRAWN: the outlines from DRAW TISSUE MASKS replace the adaptive SNR mask (which lets ' ...
+                  'scattered light in). REQUIRED: the run will not start until every experiment and camera has one.']);
+    lbl.Layout.Row = 8;  lbl.Layout.Column = [4 8];
 
     % ---- run / stop --------------------------------------------------------------
     g5 = uigridlayout(g, [1 2]);
@@ -152,7 +170,8 @@ function fig = cadence_pipeline_ui()
         'STEP 1) Select the parent folder of the raw recordings. Every sub-folder (any depth) that holds .tif volumes or SciMedia .gsh/.gsd pairs is one recording. Optionally pick sub-folders to restrict the run.'; ''; ...
         'STEP 2) Select the processed folder: converted .mat files go to converted/, conditioned files to conditioned/, with a conditioning log.'; ''; ...
         'STEP 3) Select the metrics output folder: -metrics.mat files, the per-recording medians CSV, the Excel summary and the batch log.'; ''; ...
-        'STEP 4) Check the conditioning settings (defaults = recommended: SVD denoising, HYBRID 100/50 filter, drift correction, normalization, ensemble averaging; HYBRID conditions at [0, 100] Hz and keeps a [0, 50] Hz ensemble average: rise times and DF/RI/OI come from 100 Hz, every other metric from 50 Hz, and needs ensemble averaging), then set the SIGNAL type of each camera (VOLTAGE, CALCIUM, or NOT USED for cameras the recordings do not have). POLARITY defaults to BY SIGNAL TYPE: VOLTAGE cameras are inverted and CALCIUM cameras are not, the usual dyes and filters; choose INVERT or DON''T INVERT for a camera whose dye or filter differs, or DETECT to decide from each recording''s data. A data check still runs on every recording and reports a confident disagreement in the console. The same assignment applies to every recording in the run, so process rigs with different camera layouts in separate runs. RHYTHM = AUTO classifies every recording from its data: paced with 1:1 capture (or regular and unpaced) -> voltage: activation, rise, repolarization, APD80/APD50, local CV, alternans, DF/RI/OI; calcium: Vm-Ca delay, rise, decay, CaTD80/CaTD50, tau, alternans. Paced but not 1:1 and either faster than the stimulus or disorganized, unpaced and irregular, or regular unpaced with an arrhythmia file tag -> arrhythmia, voltage only: DF/RI/OI, wavefront dynamics and rotor dynamics (Arrhythmia sheet); untick ARRHYTHMIA DYNAMICS to skip the wavefront and rotor tracking (about 5-7 min per arrhythmia recording) and keep DF/RI/OI only. A later run with it ticked redoes those recordings even with Resume on. Paced but not 1:1 with an organized signal no faster than the stimulus (2:1 block, lost capture) -> uncaptured: paced metrics, labelled in the Rhythm column, not an arrhythmia. File-name tags are a hint; list exceptions in cadence_rhythm_overrides.csv (columns File, Rhythm) in the metrics folder. Features are extracted with the adaptive SNR mask on the ensemble beat. The run resumes where it stopped.'};
+        'STEP 4) Check the conditioning settings (defaults = recommended: SVD denoising, HYBRID 100/50 filter, drift correction, normalization, ensemble averaging; HYBRID conditions at [0, 100] Hz and keeps a [0, 50] Hz ensemble average: rise times and DF/RI/OI come from 100 Hz, every other metric from 50 Hz, and needs ensemble averaging), then set the SIGNAL type of each camera (VOLTAGE, CALCIUM, or NOT USED for cameras the recordings do not have). POLARITY defaults to BY SIGNAL TYPE: VOLTAGE cameras are inverted and CALCIUM cameras are not, the usual dyes and filters; choose INVERT or DON''T INVERT for a camera whose dye or filter differs, or DETECT to decide from each recording''s data. A data check still runs on every recording and reports a confident disagreement in the console. The same assignment applies to every recording in the run, so process rigs with different camera layouts in separate runs. RHYTHM = AUTO classifies every recording from its data: paced with 1:1 capture (or regular and unpaced) -> voltage: activation, rise, repolarization, APD80/APD50, local CV, alternans, DF/RI/OI; calcium: Vm-Ca delay, rise, decay, CaTD80/CaTD50, tau, alternans. Paced but not 1:1 and either faster than the stimulus or disorganized, unpaced and irregular, or regular unpaced with an arrhythmia file tag -> arrhythmia, voltage only: DF/RI/OI, wavefront dynamics and rotor dynamics (Arrhythmia sheet); untick ARRHYTHMIA DYNAMICS to skip the wavefront and rotor tracking (about 5-7 min per arrhythmia recording) and keep DF/RI/OI only. A later run with it ticked redoes those recordings even with Resume on. Paced but not 1:1 with an organized signal no faster than the stimulus (2:1 block, lost capture) -> uncaptured: paced metrics, labelled in the Rhythm column, not an arrhythmia. File-name tags are a hint; list exceptions in cadence_rhythm_overrides.csv (columns File, Rhythm) in the metrics folder. Features are extracted on the ensemble beat within the tissue mask.'; ''; ...
+        'TISSUE MASKS) Before a long run, press DRAW TISSUE MASKS (STEP 1): it lists every experiment (the folder holding the recording folders, e.g. ZT2_8am/R2) and opens each camera''s raw background frame; draw the outline once per experiment and camera (or record the automatic choice), then set TISSUE MASK = DRAWN (REQUIRED) and run: nothing more is asked during the run. Each recording''s frame is compared with the one the mask was drawn on, and a moved heart is reported as a WARNING (give that recording its own mask). The run resumes where it stopped, and recordings extracted with another mask are redone.'};
 
     fig.UserData = struct('h', h, 'stop', false, 'running', false, 'last_table', table());
     fig.Visible = 'on';
@@ -320,6 +339,7 @@ function run_pressed(fig)
             'Recondition', logical(h.Recondition.Value), 'Reconvert', logical(h.Reconvert.Value), ...
             'SaveConverted', logical(h.SaveConv.Value), ...
             'SaveMapsPDF', logical(h.MapsPDF.Value), 'Polarity', polv, ...
+            'UserMasks', mask_mode(h.Mask.Value), ...
             'LogFcn', @(s) console(fig, s), 'ShouldStop', @() should_stop(fig)};
 
     fig.UserData.stop = false;
@@ -333,7 +353,8 @@ function run_pressed(fig)
     console(fig, sprintf('Conditioning: SVD %s | binning %s (%d) | filter %s | drift %s | normalize %s | ensemble %s | motion %s | FOV %g mm | maps PDF %s', ...
         h.SVD.Value, h.Binning.Value, co.BinSize, h.Filter.Value, h.Drift.Value, h.Normalize.Value, h.Ensemble.Value, h.Motion.Value, eo.FOV_mm, tern(h.MapsPDF.Value, 'yes', 'no')));
     console(fig, ['Cameras: ' roles_txt ' | Rhythm: ' h.Rhythm.Value ...
-                  ' | Arrhythmia dynamics: ' tern(h.ArrDyn.Value, 'on', 'off (DF/RI/OI only)')]);
+                  ' | Arrhythmia dynamics: ' tern(h.ArrDyn.Value, 'on', 'off (DF/RI/OI only)') ...
+                  ' | Tissue mask: ' h.Mask.Value]);
     drawnow;
 
     T = table();
@@ -355,6 +376,44 @@ function run_pressed(fig)
     fig.UserData.stop = false;
     h.RunButton.Enable = 'on';
     h.StopButton.Enable = 'off';
+end
+
+function m = mask_mode(v)
+    switch v
+        case 'DRAWN (REQUIRED)', m = 'require';
+        case 'AUTOMATIC (SNR)',  m = 'off';
+        otherwise,               m = 'use';
+    end
+end
+
+function draw_masks_pressed(fig)
+% Open the mask-drawing window on the raw folder (and the selected sub-folders),
+% for the cameras set to VOLTAGE or CALCIUM in STEP 4 (all cameras if none set).
+    h = fig.UserData.h;
+    raw = regexprep(strtrim(h.RawField.Value), '[\\/]+$', '');
+    if isempty(raw) || ~isfolder(raw)
+        console(fig, 'Select the raw data parent folder first (STEP 1).');
+        return;
+    end
+    [parent, raw_name] = fileparts(raw);
+    proc = strtrim(h.ProcField.Value);
+    if isempty(proc)
+        proc = fullfile(parent, [raw_name '_processed']);
+        h.ProcField.Value = proc;
+        console(fig, sprintf('Processed folder not selected; using %s (masks go to its masks/ folder)', proc));
+    end
+    types = arrayfun(@(k) h.Cam(k).Value, 1:4, 'UniformOutput', false);
+    cams = find(ismember(types, {'VOLTAGE', 'CALCIUM'}));
+    folders = cellstr(h.FolderList.Value);  folders = folders(~cellfun(@isempty, folders));
+    try
+        console(fig, sprintf('Opening the mask window for %s (%s)...', raw, ...
+            tern(isempty(cams), 'all cameras', ['CAM' strjoin(arrayfun(@num2str, cams, 'UniformOutput', false), ', CAM')])));
+        drawnow;
+        cadence_draw_masks(raw, proc, 'Cams', cams, 'Folders', folders);
+        console(fig, sprintf('Mask window open. Masks are saved in %s', fullfile(proc, 'masks')));
+    catch ME
+        console(fig, ['ERROR - draw masks: ' ME.message]);
+    end
 end
 
 function v = tern(c, a, b)

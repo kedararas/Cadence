@@ -135,6 +135,94 @@ stage that throws fails the recording (nothing saved, `FATAL` in its row;
 The conditioned tree is exactly what `run_cadence_batch(<processed_root>/conditioned,
 <metrics_root>)` re-extracts, so the last stage can be re-run on its own.
 
+## Hand-drawn tissue masks (v1.0.4)
+
+The adaptive SNR mask is a threshold, and scattered light from the heart
+passes it. A hand-drawn outline decides which pixels image tissue. The heart
+stays mounted through an experiment, so **one outline per experiment and
+camera** covers all of its recordings. An *experiment* is the folder that holds
+the recording folders (`raw_root/ZT2_8am/R2/<recording>/` → `ZT2_8am/R2`), the
+same unit as the session polarity prior.
+
+**Each slice is its own experiment**, even when slices of one heart and time
+point share a folder. A slice tag in the recording name is added to the key:
+- a numbered slice, `CS2`, `CS_2` or `Slice2` (any case):
+  `…_Human12_D0_CS2_1000ms_3v` in `4-30-2026-Human-D0/` → experiment
+  `4-30-2026-Human-D0/CS2`. A test folder of 26 human recordings gives 2
+  experiments (CS1: 12, CS2: 14);
+- a culture chamber, `M2Ch5` or `Ch5`: `…_D6_CT26_Pig2C2_M2Ch5_2000ms_3v` in
+  `Pig1C2_CT26_CS_D6/` → `Pig1C2_CT26_CS_D6/M2Ch5`. The same slice at another
+  culture time sits in another folder, so it is another experiment, which is
+  right because it was re-mounted.
+
+The tag is read from the recording name, not the folder name.
+
+**Draw them all first, then run unattended.** Drawing takes a few minutes per
+experiment. Each recording takes minutes to convert, condition and extract, so
+pausing the batch for every experiment would keep someone at the computer for
+the whole run.
+
+```matlab
+cadence_draw_masks(raw, proc, 'Cams', [1 2]);   % or the UI's DRAW TISSUE MASKS button
+cadence_batch_pipeline(raw, proc, met, 'UserMasks', 'require', ...);   % UI: TISSUE MASK = DRAWN (REQUIRED)
+```
+
+- **Window.**
+  - The list has one line per experiment and camera: `[x]` drawn, `[a]`
+    automatic chosen, `[ ]` not yet, `+n` = recordings with their own mask.
+  - The image is the camera's raw background frame, read from the raw files
+    (only the header and one frame), so nothing has to be converted first. It
+    shows no maps and no SNR mask.
+  - The tools are Add/Subtract (freehand or polygon), Undo, Clear, Copy from
+    the previous camera, and Use automatic mask.
+  - "Check all recordings" shows the outline on every recording of the
+    experiment, where the batch will place it.
+- **Files**, in `<processed_root>/masks/` (`cadence_user_masks` describes the
+  fields):
+  - `<experiment>/CAM<n>_tissue_mask.mat` (+ `.png` preview): the experiment's
+    mask.
+  - `<experiment>/recordings/<recording>/CAM<n>_tissue_mask.mat`: one
+    recording's own mask. It wins over the experiment's.
+  - `previous/`: replaced files, time-stamped. Nothing is overwritten.
+  - `mask_index.csv`: every mask file.
+- **`UserMasks`:**
+  - `'use'` (default): cameras with a mask file use it; others keep the
+    adaptive mask. With no files the run is identical to v1.0.3.
+  - `'require'`: the run does not start while an experiment's voltage or
+    calcium camera has no file, and it lists them.
+  - `'off'`: the adaptive mask everywhere.
+- **Drift and moved hearts (or a moved camera).** Each recording's background
+  frame is registered to the frame its mask was drawn on, by phase
+  correlation. The result is confirmed on edge images (gradient magnitude),
+  which must match after the shift (r ≥ 0.9, and better than before). Plain
+  intensity correlation stays about 0.99 whatever the position, so it cannot
+  confirm a shift.
+  - **Drift**, a shift under 3% of the frame (8 px at 256 px, 3 px at 100 px),
+    is followed: the outline moves with it by whole pixels (`MaskAlign`,
+    default on). A few pixels at the edge do not matter; the outline's job is
+    to keep the scattered-light halo out. In the 3-experiment test data two
+    experiments drifted 5–6 px between their two recordings (edge r 0.81 →
+    0.97 after the shift).
+  - **MOVED** is a bigger shift, a rotation, or another view: a heart
+    repositioned after the cannula came off, or a knocked camera. The outline
+    is not moved. It is reported three times:
+    - before the run starts, with every MOVED recording listed;
+    - in the drawing window, as `!n MOVED` on the experiment's line;
+    - in the log, as a WARNING, and in `Mask_fit`.
+  - With `'require'`, the run waits until each MOVED recording has its own
+    mask: pick it in the window, choose "this recording only", draw, Save.
+  - Tested on synthetic moves: 12 and 25 px shifts, an 8° rotation, and a 4 px
+    shift on a 100 px frame were all flagged; 5 px at 256 px and 2 px at
+    100 px were followed.
+- **Medians columns.**
+  - `Mask` records what was used, e.g. `CAM1 drawn exp 2026-12-18 10:21:07;
+    CAM2 auto exp 2026-12-18 10:22:40`, or `adaptive`.
+  - `Mask_fit` records the frame correlation, the shift, and whether the
+    outline was moved. `CHECK` marks a recording to look at.
+  - The metrics file carries the same in `cmos_all_data.user_mask`.
+- **Resume** redoes a recording whose mask changed since it was extracted: a
+  mask drawn, redrawn or removed, or `UserMasks` switched.
+
 ## Cardiac maps as PDF
 
 `'SaveMapsPDF', true` (a checkbox in the window) also writes

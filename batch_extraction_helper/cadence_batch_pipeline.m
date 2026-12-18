@@ -158,6 +158,34 @@ function T = cadence_batch_pipeline(raw_root, processed_root, metrics_root, vara
 %     'PolarityLog'  CSV (default <processed_root>/cadence_polarity_log.csv)
 %     'PriorMinN'    stimulus-decided recordings needed (default 2)
 %     'PriorMinAgree' fraction of them that must agree (default 0.9)
+%     'UserMasks'    hand-drawn tissue masks, one per experiment and camera
+%                    (draw them first with cadence_draw_masks; an experiment
+%                    is the folder holding the recording folders, as for the
+%                    session polarity prior):
+%                    'use' (default): a camera with a mask file is extracted
+%                      with it instead of the adaptive SNR mask; one without
+%                      keeps the adaptive mask.  With no mask files at all the
+%                      run is exactly as before v1.0.4.
+%                    'require': the run does not start while any experiment's
+%                      voltage or calcium camera has no mask file (drawn, or
+%                      the automatic choice recorded in cadence_draw_masks), or
+%                      while a recording whose heart MOVED (below) has no mask
+%                      of its own; it lists them.  Draw everything, then leave
+%                      the run alone.
+%                    Before the run, every recording's background frame is
+%                    compared with the frame its experiment mask was drawn on
+%                    (cadence_user_masks 'check').  Drift under 3% of the frame
+%                    (8 px at 256 px) is followed; a bigger shift, rotation or
+%                    another view (heart repositioned, cannula off) is listed
+%                    as MOVED.
+%                    'off': adaptive SNR mask everywhere.
+%                    Every recording's background frame is compared with the
+%                    one its mask was drawn on (medians 'Mask_fit' column).
+%     'MaskAlign'    true (default): a heart that drifted between recordings
+%                    (a plain shift, confirmed by the edge images matching after it)
+%                    gets the outline moved with it; anything else is a
+%                    WARNING in the log.  See cadence_batch_extract.
+%     'MaskRoot'     where the masks are (default <processed_root>/masks)
 %     'LogFcn'       function handle called with every console line (a UI
 %                    console); 'ShouldStop' function handle returning true to
 %                    stop before the next recording (a UI STOP button).
@@ -208,6 +236,9 @@ function T = cadence_batch_pipeline(raw_root, processed_root, metrics_root, vara
     p.addParameter('ConditionedSubdir', 'conditioned', @(x) ischar(x) || isstring(x));
     p.addParameter('LogFcn', [], @(x) isempty(x) || isa(x, 'function_handle'));
     p.addParameter('ShouldStop', [], @(x) isempty(x) || isa(x, 'function_handle'));
+    p.addParameter('UserMasks', 'use', @(x) any(strcmpi(char(x), {'use', 'require', 'off'})));
+    p.addParameter('MaskRoot', '', @(x) ischar(x) || isstring(x));
+    p.addParameter('MaskAlign', true, @islogical);
     p.parse(varargin{:});
     o = p.Results;
     o.Folders = cellstr(o.Folders);  o.Files = cellstr(o.Files);
@@ -223,6 +254,8 @@ function T = cadence_batch_pipeline(raw_root, processed_root, metrics_root, vara
     if isempty(o.LogFile),         o.LogFile         = fullfile(metrics_root, 'cadence_batch_log.txt'); end
     if isempty(o.ConditioningLog), o.ConditioningLog = fullfile(processed_root, 'cadence_conditioning_log.csv'); end
     if isempty(o.PolarityLog),     o.PolarityLog     = fullfile(processed_root, 'cadence_polarity_log.csv'); end
+    if isempty(o.MaskRoot),        o.MaskRoot        = fullfile(processed_root, 'masks'); end
+    o.MaskRoot = char(o.MaskRoot);  o.UserMasks = lower(char(o.UserMasks));
     o.LogFile = char(o.LogFile);  o.ConditioningLog = char(o.ConditioningLog);  o.PolarityLog = char(o.PolarityLog);
     o.Declared = declared_polarity(o);          % per-CAM 1 / 0 / NaN, or [] = all automatic
     o.PolarityPost = o.SessionPolarity || any(isfinite(o.Declared));
@@ -231,7 +264,7 @@ function T = cadence_batch_pipeline(raw_root, processed_root, metrics_root, vara
     if ~isfolder(raw_root), error('cadence_batch_pipeline:input', 'Raw root not found: %s', raw_root); end
 
     % ---- discover raw recordings ------------------------------------------------
-    jobs = discover_raw(raw_root, processed_root, metrics_root, o);
+    jobs = cadence_discover_raw(raw_root, processed_root, metrics_root, o);
     note = @(s) log_line(-1, s, o.LogFcn);
     note(sprintf('%d raw recording(s) found under %s', numel(jobs), raw_root));
     if isempty(jobs), T = table(); return; end
@@ -239,6 +272,47 @@ function T = cadence_batch_pipeline(raw_root, processed_root, metrics_root, vara
     excluded = false(size(jobs));
     if ~isempty(o.ExcludePattern)
         excluded = arrayfun(@(j) ~isempty(regexp(j.file, o.ExcludePattern, 'once')), jobs);
+    end
+
+    % ---- hand-drawn tissue masks ---------------------------------------------------
+    if ~strcmp(o.UserMasks, 'off')
+        roles = mask_roles(o.ExtractOpts);
+        MS = cadence_user_masks('status', o.MaskRoot, jobs(~excluded), roles);
+        if ~isempty(MS)
+            ne = numel(unique(MS.Experiment));
+            have = MS.Status ~= "missing";
+            full = splitapply(@all, have, findgroups(MS.Experiment));
+            note(sprintf('Tissue masks (%s): %d of %d experiment(s) complete, %d drawn and %d automatic of %d camera(s); %d recording-specific', ...
+                o.MaskRoot, nnz(full), ne, nnz(MS.Status == "drawn"), nnz(MS.Status == "auto"), height(MS), sum(MS.Recording_masks)));
+            if o.DryRun || strcmp(o.UserMasks, 'require')
+                for r = find(~have)'
+                    note(sprintf('   no mask: %-30s CAM%d (%d recording(s))', tern(MS.Experiment(r) == "", "(top level)", MS.Experiment(r)), MS.Cam(r), MS.Recordings(r)));
+                end
+            end
+            if strcmp(o.UserMasks, 'require') && ~all(have) && ~o.DryRun
+                error('cadence_batch_pipeline:masks', ['%d experiment camera(s) have no tissue mask (listed above). ' ...
+                    'Draw them first with cadence_draw_masks(''%s'', ''%s''), or choose the automatic mask there ' ...
+                    'for a camera, or run with UserMasks ''use''. Nothing was processed.'], ...
+                    nnz(~have), raw_root, processed_root);
+            end
+            % did the heart move within an experiment (repositioned, cannula off)?
+            MV = cadence_user_masks('check', o.MaskRoot, jobs(~excluded), roles);
+            if ~isempty(MV)
+                note(sprintf(['Tissue masks: the heart MOVED in %d recording(s) relative to its experiment''s mask ' ...
+                    '(repositioned, knocked, or another view?):'], numel(unique(MV.Recording))));
+                for r = 1:height(MV)
+                    note(sprintf('   MOVED: %-30s %-44s CAM%d  %s', MV.Experiment(r), MV.Recording(r), MV.Cam(r), MV.Fit(r)));
+                end
+                if strcmp(o.UserMasks, 'require') && ~o.DryRun
+                    error('cadence_batch_pipeline:moved', ['%d recording camera(s) moved (listed above). Give each its own mask in ' ...
+                        'cadence_draw_masks (pick the recording, "this recording only", draw, Save), or run with ' ...
+                        'UserMasks ''use'' to keep the experiment outline for them. Nothing was processed.'], height(MV));
+                end
+                note('   They keep the experiment outline as drawn (UserMasks ''use''); each is a WARNING in the log.');
+            else
+                note('Tissue masks: no recording moved relative to its experiment''s mask (drift under 3% of the frame is followed).');
+            end
+        end
     end
 
     if o.DryRun
@@ -296,7 +370,8 @@ function T = cadence_batch_pipeline(raw_root, processed_root, metrics_root, vara
         'SaveMetrics', o.SaveMetrics, 'MediansFile', o.MediansFile, 'SummaryFile', o.SummaryFile, ...
         'LogFile', o.LogFile, 'LogFcn', o.LogFcn, 'ShouldStop', o.ShouldStop, 'SaveMapsPDF', o.SaveMapsPDF, ...
         'ExpectFilter', want_filter.label, 'ArrhythmiaPattern', o.ArrhythmiaPattern, ...
-        'RhythmOverrides', o.RhythmOverrides, 'LightsOnHour', o.LightsOnHour};
+        'RhythmOverrides', o.RhythmOverrides, 'LightsOnHour', o.LightsOnHour, ...
+        'MaskRoot', o.MaskRoot, 'UserMasks', o.UserMasks, 'MaskAlign', o.MaskAlign};
     T = cadence_batch_extract(raw_root, metrics_root, 'Jobs', jobs, 'Resume', o.Resume, ...
         'BuildSummary', o.BuildSummary && ~o.PolarityPost, common{:});
     if ~o.PolarityPost, return; end
@@ -425,80 +500,6 @@ function d = pipeline_loader(job, logf, o, want)
     append_cond_log(o.ConditioningLog, row);
 end
 
-
-% =========================================================================
-function jobs = discover_raw(raw_root, processed_root, metrics_root, o)
-% Every folder under raw_root holding .tif or .gsh files is a recording
-% folder; cadence_raw_plan splits legacy multi-recording folders.  The
-% recording folder's parent path is mirrored under the output roots.
-    jobs = struct('source', {}, 'file', {}, 'zt_folder', {}, 'rat_folder', {}, 'zt_out', {}, ...
-                  'out_dir', {}, 'metrics_file', {}, 'rel_folder', {}, ...
-                  'raw_folder', {}, 'raw_entry', {}, 'acquired_at', {}, 'mat_base', {}, 'converted_file', {}, 'conditioned_file', {});
-    folders = strrep(o.Folders, '\', '/');
-    folders = regexprep(folders, '/+$', '');
-
-    listing = [dir(fullfile(raw_root, '**', '*.gsh')); dir(fullfile(raw_root, '**', '*.tif'))];
-    listing = listing(~[listing.isdir]);
-    listing = listing(~startsWith({listing.name}, '.'));
-    rec_folders = unique({listing.folder});
-    for c = 1:numel(rec_folders)
-        folder = rec_folders{c};
-        rel = relative_folder(raw_root, folder);
-        if any(cellfun(@(q) startsWith(q, '.'), strsplit(rel, '/'))), continue; end   % hidden dirs
-        if ~isempty(folders)
-            hit = false;
-            for f = 1:numel(folders)
-                if strcmp(rel, folders{f}) || startsWith(rel, [folders{f} '/']), hit = true; break; end
-            end
-            if ~hit, continue; end
-        end
-        rel_parent = regexprep(rel, '(^|/)[^/]*$', '');
-        out_rel = rel_parent;
-        if o.NormalizeZT
-            out_rel = regexprep(out_rel, '(^|/)(ZT\d+)[^/]*', '$1$2');
-        end
-
-        plan = cadence_raw_plan(folder);
-        for e = 1:numel(plan)
-            base = plan(e).mat_base;
-            if ~isempty(o.Files) && ~any(cellfun(@(pt) ~isempty(regexp(base, pt, 'once')), o.Files))
-                continue;
-            end
-            j = struct();
-            j.file             = [base '-conditioned.mat'];
-            j.conditioned_file = fullfile(processed_root, char(o.ConditionedSubdir), rel_parent, j.file);
-            j.source           = j.conditioned_file;
-            j.converted_file   = fullfile(processed_root, char(o.ConvertedSubdir), rel_parent, [base '.mat']);
-            j.raw_folder       = folder;
-            j.raw_entry        = plan(e);
-            j.acquired_at      = char(cadence_acquisition_time(plan(e)));   % camera time stamp: header only, no conversion
-            j.mat_base         = base;
-            m = cadence_parse_recording_name(j.source, o.LightsOnHour);
-            j.zt_folder  = char(m.zt_folder);
-            j.rat_folder = char(m.rat_folder);
-            if isnan(m.ZT), j.zt_out = ''; else, j.zt_out = sprintf('ZT%d', m.ZT); end
-            j.out_dir      = fullfile(metrics_root, out_rel);
-            j.metrics_file = fullfile(j.out_dir, [base '-metrics.mat']);
-            j.rel_folder   = rel_parent;
-            jobs(end+1) = orderfields(j, jobs); %#ok<AGROW>
-        end
-    end
-    % order: ZT number, experiment number, relative folder, run number (as cadence_batch_extract)
-    if ~isempty(jobs)
-        % Recordings tagged as arrhythmia go last within their folder, so their
-        % session's paced recordings set the polarity prior first.
-        key = zeros(numel(jobs), 4);  relk = cell(numel(jobs), 1);
-        for j = 1:numel(jobs)
-            m = cadence_parse_recording_name(jobs(j).source, o.LightsOnHour);
-            en = regexp(char(m.experiment), '\d+', 'match', 'once');
-            tagged = ~isempty(o.ArrhythmiaPattern) && ~isempty(regexp(jobs(j).file, o.ArrhythmiaPattern, 'once'));
-            key(j,:) = [nz(m.ZT), nz(str2double(en)), double(tagged), nz(m.run)];
-            relk{j} = jobs(j).rel_folder;
-        end
-        [~, ord] = sortrows([num2cell(key(:,1)), num2cell(key(:,2)), relk, num2cell(key(:,3)), num2cell(key(:,4))]);
-        jobs = jobs(ord);
-    end
-end
 
 % =========================================================================
 %  Session polarity prior
@@ -723,16 +724,13 @@ function s = filter_text(hz, lb)
     end
 end
 
-function rel = relative_folder(root, folder)
-    root = char(root); folder = char(folder);
-    if ~endsWith(root, filesep), root = [root filesep]; end
-    if startsWith(folder, root), rel = folder(numel(root)+1:end); else, rel = ''; end
-    rel = strrep(rel, filesep, '/');
-    rel = regexprep(rel, '^/+|/+$', '');
-end
-
-function v = nz(v)
-    if isempty(v) || isnan(v), v = 1e9; end
+function c = mask_roles(eo)
+% cameras a mask is required for: the declared voltage and calcium cameras
+% (cadence_extract_features defaults CAM1 voltage, CAM2 calcium)
+    v = 1;  ca = 2;
+    if isfield(eo, 'VoltageCams'), v = eo.VoltageCams; end
+    if isfield(eo, 'CalciumCams'), ca = eo.CalciumCams; end
+    c = unique([v(:)', ca(:)']);
 end
 
 function s = yn(b)

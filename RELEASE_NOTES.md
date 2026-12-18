@@ -5,6 +5,70 @@ when you publish, and attach the platform installer/DMG as a release asset.
 
 ---
 
+## v1.0.4 — internal (batch tools; no public release)
+
+An internal export for collaborators, made with
+`packaging/export_source.sh --version 1.0.4`. **The apps are unchanged from
+v1.0.3** and so are the installers. `CITATION.cff` and `.zenodo.json` still
+name v1.0.3 and its DOI, the version the manuscript cites. Every change below
+is in `batch_extraction_helper/` (plus one unused branch removed from
+`alignImages`).
+
+**Changes since v1.0.3, batch tools**
+
+- **Hand-drawn tissue masks, one per experiment and camera (*results*, when
+  used).**
+  - **Why:** the adaptive SNR mask is a threshold, and scattered light from the
+    heart passes it.
+  - **Drawing:** `cadence_draw_masks` (the batch UI's DRAW TISSUE MASKS button)
+    lists every experiment under the raw folder. An experiment is the folder
+    holding the recording folders, as for the session polarity prior. It shows
+    each camera's raw background frame, read straight from the raw files with
+    nothing converted first. You draw one outline per experiment and camera, or
+    record that a camera keeps the automatic mask.
+  - **Running:** draw them all first, then run unattended. TISSUE MASK = DRAWN
+    (REQUIRED), or `'UserMasks','require'`, refuses to start while any
+    experiment camera has no mask, and lists the missing ones.
+  - **Drift and moved hearts:** each recording's background frame is compared
+    with the frame its mask was drawn on, using phase correlation confirmed on
+    edge images.
+    - **Drift** (a shift under 3% of the frame: 8 px at 256 px, 3 px at
+      100 px) is followed: the outline moves with it (`MaskAlign`, default
+      on). In the 3-experiment test data two experiments drifted 5–6 px
+      between their two recordings.
+    - **MOVED** covers a bigger shift, rotation, or another view, for example
+      a heart repositioned after the cannula came off, or a knocked camera. It
+      is listed **before the run starts**, marked `!n MOVED` in the drawing
+      window, and logged as a WARNING. With REQUIRED the run waits until each
+      such recording has its own mask.
+  - **Records:** the medians CSV gains `Mask` (what was used) and `Mask_fit`
+    columns, and the metrics file gets `cmos_all_data.user_mask`. Resume
+    redoes recordings whose mask changed since they were extracted.
+  - **Default:** `'use'`. With no mask files, results are identical to v1.0.3.
+- **Declared polarity (*results*):**
+  - Each camera's orientation is now declared from its signal type: voltage
+    inverted, calcium upright. Other options are INVERT / DON'T INVERT /
+    DETECT.
+  - Before, it was decided from each recording's data. At fast pacing the
+    stimulus check can be confidently wrong (synthetic CL 40–55: 10 of 16
+    checks), and an upside-down calcium gives negative Vm–Ca delays and short
+    rise times.
+  - The data check still runs and logs a confident disagreement.
+  - Existing conditioned files that disagree are flipped and re-extracted.
+- **Periodic-window durations:** an opt-in engine for APD/CaTD at fast pacing
+  (`PeriodicWindow`). **Default off:** output identical to v1.0.3 and to the
+  apps.
+- **APD spatial dispersion:** a new medians column, `apd_disp_v`. It was
+  already computed by the substrate analysis but never exported.
+- **alignImages:** the unused SURF method is removed, so the Computer Vision
+  Toolbox is no longer pulled into builds. The intensity method the app uses
+  is unchanged.
+- **Packaging:** `export_source.sh --version` labels an internal export
+  without changing `CITATION.cff`. The Windows build compiles from the
+  release tag.
+
+---
+
 ## v1.0.3 — macOS (Apple Silicon) + Windows
 
 The release used for the revised CADENCE manuscript. It is the first public
