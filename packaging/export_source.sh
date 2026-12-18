@@ -132,7 +132,7 @@ fi
   echo "               addpath(genpath(pwd)); Cadence"
   echo "             Requires MATLAB R2025b + Signal Processing, Image Processing,"
   echo "             Statistics and Machine Learning, Curve Fitting toolboxes."
-  echo "             Windows build: cd packaging; build_windows('$VERSION')"
+  echo "             Windows build: cd packaging; build_windows('$APP_VERSION')   (compiles from tag v$APP_VERSION)"
   echo "installers/  ${INST[*]:-(none)}"
   echo "             macOS: install MATLAB Runtime R2025b (Apple silicon), open the DMG."
   echo "             Windows: run the installer (downloads the Runtime; unsigned ->"
