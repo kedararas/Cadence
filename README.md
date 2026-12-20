@@ -1,6 +1,6 @@
 # CADENCE
 
-**C**ardiac **A**nalysis, **D**ynamics, and **EN**semble **C**haracterization **E**ngine — an end‑to‑end toolkit for processing and analyzing cardiac optical‑mapping recordings (transmembrane voltage and intracellular calcium).
+An end‑to‑end toolkit for processing and analyzing cardiac optical‑mapping recordings (transmembrane voltage and intracellular calcium).
 
 > CADENCE takes raw high‑speed optical‑mapping data from acquisition through conditioning, feature extraction, and analysis — producing activation maps, action‑potential / calcium‑transient metrics, conduction velocity, alternans, and arrhythmia (wavefront / rotor) dynamics.
 
