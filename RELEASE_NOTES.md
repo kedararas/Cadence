@@ -5,16 +5,53 @@ when you publish, and attach the platform installer/DMG as a release asset.
 
 ---
 
-## v1.0.4 — internal (batch tools; no public release)
+## v1.0.4 — macOS (Apple Silicon) + Windows
 
-An internal export for collaborators, made with
-`packaging/export_source.sh --version 1.0.4`. **The apps are unchanged from
-v1.0.3** and so are the installers. `CITATION.cff` and `.zenodo.json` still
-name v1.0.3 and its DOI, the version the manuscript cites. Every change below
-is in `batch_extraction_helper/` (plus one unused branch removed from
-`alignImages`).
+The release used for the revised CADENCE manuscript. It corrects how motion
+correction was applied in v1.0.3 and adds batch tools. Both platforms are built
+from the same commit. An internal batch-tools export labelled v1.0.4 (18 December
+2026) predates the motion fix; replace it with this release.
 
-**Changes since v1.0.3, batch tools**
+**Install**
+
+| Platform | Download | MATLAB Runtime R2025b |
+|---|---|---|
+| **macOS, Apple Silicon** (M1–M4) | `CADENCE-1.0.4-AppleSilicon.dmg` | install first — variant **macOS Apple silicon** |
+| **Windows 10/11, 64-bit** | `CADENCE_Installer_Windows.exe` | downloaded by the installer if missing |
+
+- **macOS:** install the free MATLAB Runtime R2025b
+  (https://www.mathworks.com/products/compiler/matlab-runtime.html), open the DMG
+  and drag **CADENCE** to Applications. The build is code-signed and notarized by
+  Apple, so it opens normally.
+- **Windows:** run `CADENCE_Installer_Windows.exe`; it installs CADENCE and, if
+  needed, downloads the MATLAB Runtime R2025b. The installer is **not
+  code-signed**, so Windows SmartScreen shows "Windows protected your PC" —
+  choose **More info → Run anyway**.
+
+**Changes since v1.0.3, apps and batch**
+
+- **Motion correction (*results*, only with motion correction on):** it now runs
+  on the raw frames, before drift removal.
+  - **Before:** it ran after drift removal and filtering, which take out the
+    tissue texture the tracker follows. SciMedia `.gsd` frames are also stored as
+    changes from a background frame, and the background was not added back, so
+    on those recordings it did not correct the motion.
+  - **Test:** a public recording with a known 3 px motion added, APD80 error in
+    frames (median / 95th percentile):
+    - no correction: 110 / 129
+    - v1.0.3 order, absolute frames: 19 / 131
+    - new order, SciMedia-format frames without the background: 111 / 128
+    - this release, SciMedia-format frames: 5 / 105. Large errors remain in some
+      pixels.
+  - **Frame edges:** pixels moved in from outside the frame take the nearest edge
+    value instead of 0.
+  - Motion correction is still **off by default**, and with it off the
+    conditioned output is unchanged. Use it for recordings that show motion with
+    each beat. On recordings with almost no motion it can add error.
+  - Recordings conditioned in v1.0.3 or earlier with motion correction on should
+    be conditioned again.
+
+**Changes since v1.0.3, batch tools** (`batch_extraction_helper/`)
 
 - **Motion setting recorded and checked.** Each conditioned file and the medians
   table say whether motion correction was used. A resumed run redoes recordings
@@ -85,8 +122,7 @@ is in `batch_extraction_helper/` (plus one unused branch removed from
 
 ## v1.0.3 — macOS (Apple Silicon) + Windows
 
-The release used for the revised CADENCE manuscript. It is the first public
-release since v1.0.1. The v1.0.2 tag marked an internal batch-tools update and
+The first public release since v1.0.1. The v1.0.2 tag marked an internal batch-tools update and
 had no public release; its changes are included here. Both platforms are built
 from the same commit.
 

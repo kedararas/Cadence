@@ -17,7 +17,7 @@ authors:
 repository-code: "https://github.com/kedararas/Cadence"
 url: "https://github.com/kedararas/Cadence"
 license: MIT
-version: "1.0.3"            # update to match each release/tag
+version: "1.0.4"            # update to match each release/tag
 date-released: "2026-12-09" # update on release
 keywords:
   - cardiac electrophysiology

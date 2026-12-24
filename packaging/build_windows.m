@@ -1,11 +1,11 @@
 function build_windows(version, outDir, varargin)
 %BUILD_WINDOWS  Build the CADENCE Windows app and installer with MATLAB Compiler.
 %
-%   build_windows                        % version 1.0.3, output C:\CADENCE_build
-%   build_windows('1.0.3')
-%   build_windows('1.0.3', 'D:\builds\cadence')
-%   build_windows('1.0.3', [], 'DryRun', true)   % source + path checks only, no compile
-%   build_windows('1.0.3', [], 'Repo', 'C:\src\Cadence')
+%   build_windows                        % version 1.0.4, output C:\CADENCE_build
+%   build_windows('1.0.4')
+%   build_windows('1.0.4', 'D:\builds\cadence')
+%   build_windows('1.0.4', [], 'DryRun', true)   % source + path checks only, no compile
+%   build_windows('1.0.4', [], 'Repo', 'C:\src\Cadence')
 %
 %   Run on Windows with MATLAB R2025b and MATLAB Compiler installed
 %   (check: which mcc). MATLAB Compiler cannot cross-compile, so the macOS
@@ -57,7 +57,7 @@ function build_windows(version, outDir, varargin)
 %   "unrecognized app" warning (More info -> Run anyway).
 %   See WINDOWS_BUILD_CHECKLIST.md for signing.
 
-    if nargin < 1 || isempty(version), version = '1.0.3'; end
+    if nargin < 1 || isempty(version), version = '1.0.4'; end
     if nargin < 2 || isempty(outDir),  outDir  = 'C:\CADENCE_build'; end
     opt = struct('Repo', fileparts(fileparts(mfilename('fullpath'))), 'DryRun', false);
     for k = 1:2:numel(varargin)

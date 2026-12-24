@@ -10,11 +10,11 @@
 #   packaging/export_source.sh --out /Volumes/USB    # write somewhere else
 #   packaging/export_source.sh --no-batch            # leave out the internal batch tools
 #   packaging/export_source.sh --no-installers       # source only
-#   packaging/export_source.sh --version 1.0.4       # label an internal build
+#   packaging/export_source.sh --version 1.0.5       # label an internal build
 #
 # --version names the export (CADENCE_v<label>) without touching CITATION.cff,
 # which keeps the version of the last PUBLIC release (and its DOI). Use it for
-# internal builds between public releases, e.g. v1.0.4 = v1.0.3 apps + newer
+# internal builds between public releases, e.g. v1.0.5 = v1.0.4 apps + newer
 # batch tools. The installers copied are still the ones for the CITATION.cff
 # version (the apps that version shipped); EXPORT_INFO.txt says so.
 #
