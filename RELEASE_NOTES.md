@@ -16,6 +16,20 @@ is in `batch_extraction_helper/` (plus one unused branch removed from
 
 **Changes since v1.0.3, batch tools**
 
+- **Motion setting recorded and checked.** Each conditioned file and the medians
+  table say whether motion correction was used. A resumed run redoes recordings
+  made with the other setting; files without the record count as not corrected.
+- **Beat-linked motion measured.** The medians table gives how far the tissue
+  moves with each paced beat, in pixels, measured on the raw frames whether or
+  not correction is on. It does not change the data.
+- **APD50 and APD80 alternans columns.** Concordance, the fraction of pixels with
+  alternans > 15%, coverage and APD dispersion at both levels in every recording.
+  The earlier columns use a level chosen per recording; they are now labelled
+  "auto level" and `apd_level_v` gives that level. Their values are unchanged.
+- **Periodic window** for APD/CaTD at fast pacing can be switched on in the batch
+  window (off by default); the setting is recorded and checked on resume.
+- **Several recordings at a time** (`'Workers'`, default 1), with the Parallel
+  Computing Toolbox.
 - **Hand-drawn tissue masks, one per experiment and camera (*results*, when
   used).**
   - **Why:** the adaptive SNR mask is a threshold, and scattered light from the

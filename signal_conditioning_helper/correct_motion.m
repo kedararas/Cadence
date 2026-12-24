@@ -18,14 +18,6 @@ function data = correct_motion(data, f, ref_frame, varargin)
 %   fluorescence (.tif) are tracked as they are.
 
     v   = double(data.(f));
-    bg  = 0;
-    img = [f '_raw_image'];
-    if isfield(data, img) && isequal(size(data.(img)), [size(v, 1), size(v, 2)])
-        b = double(data.(img));
-        bright = b >= prctile(b(:), 75);
-        % differential frames average near zero where the background is bright
-        m = mean(v, 3);
-        if median(abs(m(bright))) < 0.5 * median(b(bright)), bg = b; end
-    end
+    bg  = motion_background(data, f);      % 0 when the frames are already absolute
     data.(f) = double(trackCardiacMotion(v + bg, 'RefFrame', ref_frame, varargin{:})) - bg;
 end

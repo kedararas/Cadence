@@ -49,7 +49,7 @@ function fig = cadence_pipeline_ui()
     fig = uifigure('Name', 'Cadence - Batch Pipeline (raw -> converted -> conditioned -> metrics)', ...
                    'Position', [300 40 1240 1004], 'Visible', 'off');
     g = uigridlayout(fig, [6 1]);
-    g.RowHeight = {250, 78, 78, 326, 48, '1x'};
+    g.RowHeight = {250, 78, 78, 360, 48, '1x'};
     g.Padding = [8 8 8 8];  g.RowSpacing = 8;
     h = struct();
 
@@ -97,8 +97,8 @@ function fig = cadence_pipeline_ui()
     p4 = uipanel(g, 'Title', 'STEP 4: SIGNAL CONDITIONING SETTINGS (defaults = recommended), EXTRACTION AND RUN OPTIONS', ...
                  'FontWeight', 'bold');
     p4.Layout.Row = 4;
-    g4 = uigridlayout(p4, [8 8]);
-    g4.RowHeight = {26, 26, 26, 26, 26, 26, 26, 26};  g4.ColumnWidth = {'1x', 100, '1x', 100, '1x', 100, '1x', 100};
+    g4 = uigridlayout(p4, [9 8]);
+    g4.RowHeight = {26, 26, 26, 26, 26, 26, 26, 26, 26};  g4.ColumnWidth = {'1x', 100, '1x', 100, '1x', 100, '1x', 100};
     g4.Padding = [6 6 6 6];
     h.SVD      = dd(g4, 1, 1, 'A) SVD DENOISING', {'YES', 'NO'}, 'YES');
     h.Binning  = dd(g4, 1, 3, 'B) BINNING', {'NO', 'YES'}, 'NO');
@@ -150,6 +150,11 @@ function fig = cadence_pipeline_ui()
     lbl = uilabel(g4, 'Text', ['DRAWN: the outlines from DRAW TISSUE MASKS replace the adaptive SNR mask (which lets ' ...
                   'scattered light in). REQUIRED: the run will not start until every experiment and camera has one.']);
     lbl.Layout.Row = 8;  lbl.Layout.Column = [4 8];
+    % Off by default: the published fixed-window durations (see window_duration).
+    h.Periodic    = cb(g4, 9, [1 4], 'Periodic window for APD / CaTD (recovers durations at fast pacing)', false);
+    h.Workers     = dd(g4, 9, 5, 'RECORDINGS AT A TIME', {'1', '2', '3', '4', '6', '8', '12', '16'}, '1');
+    lbl = uilabel(g4, 'Text', 'More than 1: Parallel Computing Toolbox');
+    lbl.Layout.Row = 9;  lbl.Layout.Column = [7 8];
 
     % ---- run / stop --------------------------------------------------------------
     g5 = uigridlayout(g, [1 2]);
@@ -315,7 +320,7 @@ function run_pressed(fig)
     end
     rhythm = struct('AUTO', 'auto', 'ALL_PACED', 'paced', 'ALL_ARRHYTHMIA', 'arrhythmia');
     eo = struct('FOV_mm', h.FOV.Value, 'Rhythm', rhythm.(strrep(h.Rhythm.Value, ' ', '_')), ...
-                'ArrDynamics', logical(h.ArrDyn.Value), ...
+                'ArrDynamics', logical(h.ArrDyn.Value), 'PeriodicWindow', logical(h.Periodic.Value), ...
                 'VoltageCams', find(strcmp(types, 'VOLTAGE')), ...
                 'CalciumCams', find(strcmp(types, 'CALCIUM')));
     pols = arrayfun(@(k) h.Pol(k).Value, 1:4, 'UniformOutput', false);
@@ -339,7 +344,7 @@ function run_pressed(fig)
             'Recondition', logical(h.Recondition.Value), 'Reconvert', logical(h.Reconvert.Value), ...
             'SaveConverted', logical(h.SaveConv.Value), ...
             'SaveMapsPDF', logical(h.MapsPDF.Value), 'Polarity', polv, ...
-            'UserMasks', mask_mode(h.Mask.Value), ...
+            'UserMasks', mask_mode(h.Mask.Value), 'Workers', str2double(h.Workers.Value), ...
             'LogFcn', @(s) console(fig, s), 'ShouldStop', @() should_stop(fig)};
 
     fig.UserData.stop = false;
@@ -354,7 +359,9 @@ function run_pressed(fig)
         h.SVD.Value, h.Binning.Value, co.BinSize, h.Filter.Value, h.Drift.Value, h.Normalize.Value, h.Ensemble.Value, h.Motion.Value, eo.FOV_mm, tern(h.MapsPDF.Value, 'yes', 'no')));
     console(fig, ['Cameras: ' roles_txt ' | Rhythm: ' h.Rhythm.Value ...
                   ' | Arrhythmia dynamics: ' tern(h.ArrDyn.Value, 'on', 'off (DF/RI/OI only)') ...
-                  ' | Tissue mask: ' h.Mask.Value]);
+                  ' | Tissue mask: ' h.Mask.Value ...
+                  ' | Durations: ' tern(h.Periodic.Value, 'periodic window', 'fixed window') ...
+                  ' | Recordings at a time: ' h.Workers.Value]);
     drawnow;
 
     T = table();

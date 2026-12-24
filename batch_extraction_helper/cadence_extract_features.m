@@ -352,6 +352,7 @@ function [d, status] = cadence_extract_features(d, opts)
             'highband_metrics', {{}}, 'lowband_metrics', {{}}, 'saved_stacks', 'as conditioned');
     end
     status.filter_bands = d.filter_bands;
+    d.duration_window = tern_mode(P.PeriodicWindow);     % read back by Resume in cadence_batch_extract
 
     % ---- compile_data: what SAVE DATA writes --------------------------------
     d.window     = [];
@@ -422,6 +423,10 @@ function Y = filter_masked(X, fs, hz)
     Y(bad) = NaN;
 end
 
+
+function s = tern_mode(periodic)
+    if ~isempty(periodic) && periodic, s = 'periodic'; else, s = 'fixed'; end
+end
 
 function P = resolve_options(d, opts)
     def = struct( ...

@@ -41,7 +41,7 @@ function cadence_build_summary(T, out_xlsx, varargin)
     opt = p.Results;
 
     if ischar(T) || isstring(T)
-        T = cadence_read_table(char(T), {'ZT_folder','Experiment','Condition','Tag','Date','Clock','Acquired','Acquired_camera','ZT_source','Stim','File','Source','Metrics_file','Features','Errors','Extracted_on','Maps_pdf','Filter','Rhythm','Capture','Rhythm_basis','Camera','Signal'});
+        T = cadence_read_table(char(T), {'ZT_folder','Experiment','Condition','Tag','Date','Clock','Acquired','Acquired_camera','ZT_source','Stim','File','Source','Metrics_file','Features','Errors','Extracted_on','Maps_pdf','Filter','Rhythm','Capture','Rhythm_basis','Mask','Mask_fit','Motion','Motion_cams','Duration_window','Camera','Signal'});
     end
     out_xlsx = char(out_xlsx);
     T = condition_from_name(T);
@@ -83,8 +83,8 @@ function cadence_build_summary(T, out_xlsx, varargin)
     [outdir, stem] = fileparts(out_xlsx);
 
     % ---- Sheet 1: Recordings ----------------------------------------------------
-    meta_cols = {'ZT','ZT_source','Experiment','Condition','Concentration_nM','CL_ms','Tag','Run','Date','Clock','Acquired','Acquired_camera','File'};
-    meta_lbl  = {'ZT','ZT source','Experiment','Condition','Concentration (nM)','CL (ms)','Tag','Run','Date','Clock','Acquired (label)','Acquired (camera)','File'};
+    meta_cols = {'ZT','ZT_source','Experiment','Condition','Concentration_nM','CL_ms','Tag','Run','Date','Clock','Acquired','Acquired_camera','Motion','Motion_px','Motion_ratio','Duration_window','File'};
+    meta_lbl  = {'ZT','ZT source','Experiment','Condition','Concentration (nM)','CL (ms)','Tag','Run','Date','Clock','Acquired (label)','Acquired (camera)','Motion correction','Beat motion (px)','Beat motion (x rest)','Duration window','File'};
     keep = ismember(meta_cols, T.Properties.VariableNames);     % older tables lack the newer columns
     meta_cols = meta_cols(keep);  meta_lbl = meta_lbl(keep);
     C = [meta_lbl, mlabels', {'Beats/Errors'}];
@@ -240,7 +240,7 @@ function n = write_per_camera(Tc, out_xlsx, outdir, stem)
     if isempty(Tc), return; end
     if ischar(Tc) || isstring(Tc)
         if ~isfile(char(Tc)), return; end
-        Tc = cadence_read_table(char(Tc), {'ZT_folder','Experiment','Condition','Tag','Date','Clock','Acquired','Acquired_camera','ZT_source','Stim','File','Source','Metrics_file','Features','Errors','Extracted_on','Maps_pdf','Filter','Rhythm','Capture','Rhythm_basis','Camera','Signal'});
+        Tc = cadence_read_table(char(Tc), {'ZT_folder','Experiment','Condition','Tag','Date','Clock','Acquired','Acquired_camera','ZT_source','Stim','File','Source','Metrics_file','Features','Errors','Extracted_on','Maps_pdf','Filter','Rhythm','Capture','Rhythm_basis','Mask','Mask_fit','Motion','Motion_cams','Duration_window','Camera','Signal'});
     end
     if ~istable(Tc) || height(Tc) == 0 || ~all(ismember({'Camera','Signal'}, Tc.Properties.VariableNames))
         return;

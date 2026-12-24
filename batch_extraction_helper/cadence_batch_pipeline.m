@@ -186,6 +186,9 @@ function T = cadence_batch_pipeline(raw_root, processed_root, metrics_root, vara
 %                    gets the outline moved with it; anything else is a
 %                    WARNING in the log.  See cadence_batch_extract.
 %     'MaskRoot'     where the masks are (default <processed_root>/masks)
+%     'Workers'      recordings processed at the same time (default 1); more
+%                    than 1 needs the Parallel Computing Toolbox and memory for
+%                    that many recordings (see cadence_batch_extract).
 %     'LogFcn'       function handle called with every console line (a UI
 %                    console); 'ShouldStop' function handle returning true to
 %                    stop before the next recording (a UI STOP button).
@@ -239,6 +242,7 @@ function T = cadence_batch_pipeline(raw_root, processed_root, metrics_root, vara
     p.addParameter('UserMasks', 'use', @(x) any(strcmpi(char(x), {'use', 'require', 'off'})));
     p.addParameter('MaskRoot', '', @(x) ischar(x) || isstring(x));
     p.addParameter('MaskAlign', true, @islogical);
+    p.addParameter('Workers', 1, @(x) isnumeric(x) && isscalar(x) && x >= 1);
     p.parse(varargin{:});
     o = p.Results;
     o.Folders = cellstr(o.Folders);  o.Files = cellstr(o.Files);
@@ -332,7 +336,8 @@ function T = cadence_batch_pipeline(raw_root, processed_root, metrics_root, vara
     % Conditioned files made with a different temporal filter are re-conditioned
     % before extraction (and their medians redone), so one run never mixes filters.
     want_filter = requested_filter(o.ConditionOpts);
-    loader      = @(job, logf) pipeline_loader(job, logf, o, want_filter);
+    ol = o;  ol.LogFcn = [];  ol.ShouldStop = [];       % no UI handles: the loader may run in a worker
+    loader      = @(job, logf) pipeline_loader(job, logf, ol, want_filter);
 
     % ---- excluded recordings: convert + condition only ----------------------------
     fid = fopen(o.LogFile, 'a');
@@ -369,7 +374,7 @@ function T = cadence_batch_pipeline(raw_root, processed_root, metrics_root, vara
         'NormalizeZT', o.NormalizeZT, 'MaxFiles', o.MaxFiles, ...
         'SaveMetrics', o.SaveMetrics, 'MediansFile', o.MediansFile, 'SummaryFile', o.SummaryFile, ...
         'LogFile', o.LogFile, 'LogFcn', o.LogFcn, 'ShouldStop', o.ShouldStop, 'SaveMapsPDF', o.SaveMapsPDF, ...
-        'ExpectFilter', want_filter.label, 'ArrhythmiaPattern', o.ArrhythmiaPattern, ...
+        'ExpectFilter', want_filter.label, 'Workers', o.Workers, 'AfterJob', @(dirn) merge_side_logs(dirn, ol), 'ExpectMotion', tern(want_filter.motion, 'on', 'off'), 'ArrhythmiaPattern', o.ArrhythmiaPattern, ...
         'RhythmOverrides', o.RhythmOverrides, 'LightsOnHour', o.LightsOnHour, ...
         'MaskRoot', o.MaskRoot, 'UserMasks', o.UserMasks, 'MaskAlign', o.MaskAlign};
     T = cadence_batch_extract(raw_root, metrics_root, 'Jobs', jobs, 'Resume', o.Resume, ...
@@ -405,17 +410,28 @@ function d = pipeline_loader(job, logf, o, want)
 % want (from requested_filter, or [] for no check): an existing conditioned
 % file made with a different temporal filter is re-conditioned.
     name = job.file;
+    o.PolarityOut = o.PolarityLog;
+    if isfield(job, 'side_dir') && ~isempty(job.side_dir)
+        % in a parallel worker: this recording's log rows go to its own folder,
+        % and cadence_batch_extract merges them (merge_side_logs)
+        o.ConditioningLog = fullfile(job.side_dir, 'conditioning.csv');
+        o.PolarityOut     = fullfile(job.side_dir, 'polarity.csv');
+    end
     if ~o.Recondition && isfile(job.conditioned_file)
         t0 = tic;
         d = load_struct(job.conditioned_file);
         logf(sprintf('   conditioned file exists, loaded in %.0f s: %s', toc(t0), job.conditioned_file));
         [same, have] = filter_matches(d, want);
-        if same
+        [same_motion, have_motion] = motion_matches(d, want);
+        if same && same_motion
             if any(isfinite(o.Declared)), d = declared_check(d, job, logf, o); end
             if o.SessionPolarity, d = session_check(d, job, logf, o); end
             return;
         end
-        logf(sprintf('   conditioned with filter %s but this run asks for %s: re-conditioning', have, want.label));
+        if ~same, logf(sprintf('   conditioned with filter %s but this run asks for %s: re-conditioning', have, want.label)); end
+        if ~same_motion
+            logf(sprintf('   conditioned %s but this run asks for motion correction %s: re-conditioning', have_motion, tern(want.motion, 'ON', 'OFF')));
+        end
         clear d
     end
 
@@ -517,12 +533,43 @@ function record_polarity(o, job, d)
             'VariableNames', {'Rel_folder','File','Conditioned_file','Cam','Source','Confidence','Inverted','Logged_on'})]; %#ok<AGROW>
     end
     if isempty(rows), return; end
-    L = read_polarity_log(o.PolarityLog);
-    if ~isempty(L), L = L(L.Conditioned_file ~= string(job.conditioned_file), :); end
+    upsert_polarity(o.PolarityOut, rows);
+end
+
+function upsert_polarity(csvfile, rows)
+% Replace the rows of the recordings in rows, keep everyone else's.
+    L = read_polarity_log(csvfile);
+    if ~isempty(L), L = L(~ismember(L.Conditioned_file, rows.Conditioned_file), :); end
     L = [L; rows];
-    folder = fileparts(o.PolarityLog);
+    folder = fileparts(csvfile);
     if ~isempty(folder) && ~isfolder(folder), mkdir(folder); end
-    cadence_write_table(L, o.PolarityLog);
+    cadence_write_table(L, csvfile);
+end
+
+function merge_side_logs(side_dir, o)
+% After a recording finished in a parallel worker: add its rows to the
+% conditioning log and the polarity log (written only by this process).
+    f = fullfile(side_dir, 'conditioning.csv');
+    if isfile(f)
+        [names, types] = cond_log_schema();
+        C = cadence_read_table(f, names(strcmp(types, 'string')));
+        for i = 1:height(C)
+            row = struct();
+            for k = 1:numel(names)
+                v = C.(names{k})(i);
+                if strcmp(types{k}, 'double')
+                    if ~isnumeric(v), v = str2double(string(v)); end
+                    row.(names{k}) = double(v);
+                else
+                    v = string(v);  if ismissing(v), v = ""; end
+                    row.(names{k}) = v;
+                end
+            end
+            append_cond_log(o.ConditioningLog, row);
+        end
+    end
+    L = read_polarity_log(fullfile(side_dir, 'polarity.csv'));
+    if ~isempty(L), upsert_polarity(o.PolarityLog, L); end
 end
 
 function L = read_polarity_log(f)
@@ -697,7 +744,8 @@ function want = requested_filter(co)
     if isfield(co, 'Ensemble'),  ens = co.Ensemble;  end
     if isempty(hz), hz = 0; end
     if isempty(lb) || lb <= 0 || ~ens, lb = []; end
-    want = struct('conditioned_hz', hz, 'lowband_hz', lb, 'label', filter_text(hz, lb));
+    mc = isfield(co, 'Motion') && ~isempty(co.Motion) && logical(co.Motion);
+    want = struct('conditioned_hz', hz, 'lowband_hz', lb, 'label', filter_text(hz, lb), 'motion', mc);
 end
 
 function [same, have] = filter_matches(d, want)
@@ -713,6 +761,17 @@ function [same, have] = filter_matches(d, want)
     tf = d.temporal_filter;
     have = filter_text(tf.conditioned_hz, tf.lowband_hz);
     same = strcmp(have, want.label);
+end
+
+function [same, have] = motion_matches(d, want)
+% Was conditioned file d made with the requested motion setting?  Files from
+% before d.motion_correction existed count as not corrected: the correction is
+% off by default, and before 2026-12-23 it ran at the wrong place in the chain.
+    same = true;  have = 'without motion correction';
+    if isempty(want), return; end
+    on = isfield(d, 'motion_correction') && isstruct(d.motion_correction) && d.motion_correction.requested;
+    if on, have = 'with motion correction'; end
+    same = on == want.motion;
 end
 
 function s = filter_text(hz, lb)

@@ -286,7 +286,28 @@ function [vals, labels] = cadence_recording_medians(d, varargin)
         end
     end
 
+    % ---- alternans substrate at BOTH fixed levels (comparable between recordings) --
+    if isstruct(AP) && isfield(AP, 'APD_beat') && isfield(AP, 'APD_levels')
+        for L = [50 80]
+            if ~any(AP.APD_levels == L), continue; end
+            try
+                SL = assess_arrhythmia_substrate(AP, 'APD_level', L);
+            catch
+                continue;
+            end
+            r  = SL.alt_ratio_map;  ok = isfinite(r);  n = nnz(ok);
+            tag = sprintf('apd%d', L);
+            if n == 0, continue; end
+            vals.([tag '_alt_frac_v']) = nnz(r(ok) > 0.15) / n;
+            if vals.([tag '_alt_frac_v']) > 0, vals.([tag '_conc_v']) = SL.concordance_ratio; end
+            vals.([tag '_disp_v']) = scalar(SL.apd_disp_global);
+            if isequal(size(act), size(r)) && any(isfinite(act(:)))
+                vals.([tag '_alt_cov_v']) = nnz(ok & isfinite(act)) / nnz(isfinite(act));
+            end
+        end
+    end
     if isstruct(sub)
+        vals.apd_level_v     = scalar(fld(sub, 'apd_level'));
         vals.apd_alt_ratio_v = nanmed(fld(sub, 'alt_ratio_map'));
         vals.alt_phase_v     = nanmed(fld(sub, 'phase_map'));
         vals.apd_gradient_v  = nanmed(fld(sub, 'gradient_mag'));

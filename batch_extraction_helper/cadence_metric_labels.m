@@ -45,7 +45,7 @@ function [L, arr] = cadence_metric_labels()
     'ri_v',              'Regularity index (V)',                 'complexity_data{1,1}{2}: regularity index (0..1)';
     'oi_v',              'Organization index (V)',               'complexity_data{1,1}{3}: organization index (0..1)';
     % ---- voltage alternans -------------------------------------------------
-    'apd_alt_ratio_v',   'APD alternans ratio (V)',              'substrate.alt_ratio_map: |APD80 odd-even| / mean APD80';
+    'apd_alt_ratio_v',   'APD alternans ratio, auto level (V)',  'substrate.alt_ratio_map: |APD odd-even| / mean APD at the automatically chosen level (apd_level_v), which can differ between recordings; use the APD50 / APD80 columns to compare recordings';
     'apd80_alt_ratio_v', 'APD80 alternans ratio map (V)',        'analyzeAPAlternans APD80_ratio_map';
     'apd50_alt_ratio_v', 'APD50 alternans ratio (V)',            'analyzeAPAlternans APD50_ratio_map: |APD50 odd-even| / mean APD50';
     'amp_alt_ratio_v',   'AP amplitude ratio (V)',               'analyzeAPAlternans amp_ratio_map: |amplitude odd-even| / mean amplitude';
@@ -53,9 +53,18 @@ function [L, arr] = cadence_metric_labels()
     'sai_v',             'Spectral alternans index (V)',         'analyzeAPAlternans spectral_map: power at 0.5 cycles/beat of the per-beat APD series';
     'alt_phase_v',       'Alternans phase (V)',                  'substrate.phase_map: +1 odd longer, -1 even longer (median over pixels)';
     'alt_sig_frac_v',    'Alternans significant fraction (V)',   'scalar: fraction of tissue pixels with APD80 ratio > 0.10 and paired-t p < 0.05';
-    'concordance_v',     'Alternans concordance ratio (V)',      'scalar substrate.concordance_ratio: fraction of significant pixels in the majority phase (< 0.80 = discordant)';
-    'apd_gradient_v',    'APD spatial gradient (V)',             'substrate.gradient_mag: Sobel gradient of the mean APD map (ms/px)';
-    'apd_disp_v',        'APD spatial dispersion (V) [ms]',      'scalar substrate.apd_disp_global: SD of the beat-mean APD map over pixels with a valid alternans estimate';
+    'concordance_v',     'Concordance ratio, auto level (V)',    'scalar substrate.concordance_ratio at the automatically chosen level (apd_level_v), which can differ between recordings: fraction of significant pixels in the majority phase (< 0.80 = discordant; 1 also when no pixel is significant)';
+    'apd_gradient_v',    'APD spatial gradient, auto level (V)', 'substrate.gradient_mag: Sobel gradient of the mean APD map at apd_level_v (ms/px)';
+    'apd_disp_v',        'APD dispersion, auto level (V) [ms]',  'scalar substrate.apd_disp_global: SD of the beat-mean APD map at apd_level_v over pixels with a valid alternans estimate';
+    'apd_level_v',       'APD level chosen automatically (V) [%]', 'substrate.apd_level: the level behind every "auto level" column, the restitution slope, the Ca-AP coupling and the risk score';
+    'apd50_conc_v',      'APD50 concordance ratio (V)',          'alternans concordance at APD50 in every recording: fraction of pixels with APD50 alternans > 15% that share the majority phase (< 0.80 = discordant); empty when no pixel reaches 15%';
+    'apd50_alt_frac_v',  'APD50 alternans fraction > 15% (V)',   'fraction of the mapped APD50 alternans pixels with |odd-even| > 15% of the mean APD50';
+    'apd50_alt_cov_v',   'APD50 alternans coverage (V)',         'pixels with an APD50 alternans value / pixels with an activation time; low = the APD50 columns describe only part of the tissue';
+    'apd50_disp_v',      'APD50 spatial dispersion (V) [ms]',    'SD of the beat-mean APD50 map over pixels with a valid APD50 alternans estimate';
+    'apd80_conc_v',      'APD80 concordance ratio (V)',          'alternans concordance at APD80 in every recording: fraction of pixels with APD80 alternans > 15% that share the majority phase (< 0.80 = discordant); empty when no pixel reaches 15%';
+    'apd80_alt_frac_v',  'APD80 alternans fraction > 15% (V)',   'fraction of the mapped APD80 alternans pixels with |odd-even| > 15% of the mean APD80';
+    'apd80_alt_cov_v',   'APD80 alternans coverage (V)',         'pixels with an APD80 alternans value / pixels with an activation time; low = the APD80 columns describe only part of the tissue';
+    'apd80_disp_v',      'APD80 spatial dispersion (V) [ms]',    'SD of the beat-mean APD80 map over pixels with a valid APD80 alternans estimate';
     'restitution_v',     'APD restitution slope (V)',            'substrate.restitution_map: local dAPD/dDI from odd/even beat pairs';
     % ---- calcium alternans -------------------------------------------------
     'ca_amp_alt_ratio',  'CaT amplitude alternans ratio (Ca)',   'analyzeCaTransientAlternans amp_ratio_map';

@@ -76,7 +76,11 @@ function [d, status] = cadence_condition_data(d, opts)
 %                            then measures durations/activation/CV/alternans in
 %                            the low band and rise times/DF/RI/OI in the
 %                            FilterHz band. Requires Ensemble and LowBandHz < FilterHz.
-%     Motion       false     G) MOTION ARTIFACT CORRECTION
+%     Motion       false     G) MOTION ARTIFACT CORRECTION. The setting is saved in
+%                            d.motion_correction (requested, applied, ref_frame).
+%     MeasureMotion true     (batch only) measure the beat-linked motion of the raw
+%                            frames, saved in d.beat_motion (cadence_beat_motion).
+%                            A measurement only: it does not change the data.
 %     Normalize    true      E) DATA NORMALIZATION
 %     Ensemble     true      F) ENSEMBLE AVERAGING
 %     MaskFloor    2         SNR floor of the final tissue mask (app: fixed 2)
@@ -196,7 +200,22 @@ function [d, status] = cadence_condition_data(d, opts)
     % ---- 2) motion artifact correction (on the RAW frames) ----------------
     % Before drift correction: the tracker follows the static tissue texture,
     % and remove_Drift subtracts each pixel's mean, which removes that texture.
+    % First measure how far the tissue moves with each beat (reported in the
+    % medians table; it does not switch the correction on or off).
     t0 = tic;
+    if P.MeasureMotion
+        try
+            d.beat_motion = cadence_beat_motion(d);
+            for bm = d.beat_motion
+                if isfinite(bm.ratio)
+                    say(sprintf('CAM%d beat-linked motion before correction: %.2f px (%.1f x rest)', bm.cam, bm.peak_px, bm.ratio));
+                end
+            end
+        catch ME
+            say(sprintf('Beat-linked motion could not be measured: %s', ME.message));   % never fails a recording
+        end
+    end
+    d.motion_correction = struct('requested', logical(P.Motion), 'applied', false, 'ref_frame', NaN, 'on_raw_frames', true);
     try
         if P.Motion
             if isfield(d, 'analog1') && ~isempty(d.analog1)
@@ -215,6 +234,7 @@ function [d, status] = cadence_condition_data(d, opts)
                     dm = correct_motion(dm, f, ref_frame);
                 end
                 d = dm;
+                d.motion_correction.applied = true;  d.motion_correction.ref_frame = ref_frame;
                 say('Motion correction done to remove motion artifacts.');
             end
         else
@@ -513,7 +533,7 @@ end
 
 function P = resolve_options(opts)
     P = struct('Drift', true, 'SVD', true, 'SVDRank', 15, 'Destripe', true, 'Binning', false, 'BinSize', 3, ...
-               'FilterHz', 50, 'LowBandHz', [], 'Motion', false, 'Normalize', true, 'Ensemble', true, ...
+               'FilterHz', 50, 'LowBandHz', [], 'Motion', false, 'MeasureMotion', true, 'Normalize', true, 'Ensemble', true, ...
                'MaskFloor', 2, 'VoltageCams', [], 'CalciumCams', [], 'PolarityPrior', [], ...
                'CameraInverted', [], 'VerifyConf', 0.5, ...
                'Name', '', 'Log', @(s) fprintf('%s\n', s));

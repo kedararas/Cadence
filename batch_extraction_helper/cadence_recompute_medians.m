@@ -70,6 +70,8 @@ function T = cadence_recompute_medians(output_root, varargin)
         for q = 1:size(L,1), r.(L{q,1}) = NaN; end
         r.Features = ""; r.Errors = ""; r.Elapsed_s = NaN; r.Extracted_on = ""; r.Maps_pdf = ""; r.Filter = "";
         r.Rhythm = ""; r.Capture = ""; r.Rhythm_basis = "";
+        r.Mask = ""; r.Mask_fit = "";
+        r = cadence_settings_columns(r, struct());
         r.Name_tag = double(~isempty(char(o.ArrhythmiaPattern)) && ~isempty(regexp(files(k).name, char(o.ArrhythmiaPattern), 'once')));
         try
             S = load(f);
@@ -83,6 +85,10 @@ function T = cadence_recompute_medians(output_root, varargin)
                 elseif ~isempty(fb.conditioned_hz)
                     r.Filter = string(sprintf('%g Hz', fb.conditioned_hz));
                 end
+            end
+            r = cadence_settings_columns(r, d);
+            if isfield(d, 'user_mask') && isstruct(d.user_mask)
+                r.Mask = string(d.user_mask.label);  r.Mask_fit = string(d.user_mask.fit_text);
             end
             if isfield(d, 'rhythm') && isstruct(d.rhythm)
                 r.Rhythm = string(d.rhythm.class);  r.Capture = string(d.rhythm.capture);

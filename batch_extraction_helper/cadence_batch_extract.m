@@ -138,6 +138,23 @@ function T = cadence_batch_extract(input_root, output_root, varargin)
 %                    before the Filter column count as single-band.  Default
 %                    '' (no check).
 %
+%     'Workers'      recordings processed at the same time (default 1).  More than
+%                    1 needs the Parallel Computing Toolbox (without it the run
+%                    goes one at a time and says so) and memory for that many
+%                    recordings.  The results are the same; only the order of
+%                    the rows can differ.  A Loader must then not write shared
+%                    files: job.side_dir names a private folder for them, and
+%                    'AfterJob' (function handle, called in this process with
+%                    that folder when the recording is finished) merges them.
+%     'ExpectMotion' 'on' | 'off' | '' (default, no check): whether the run asks
+%                    for motion correction (cadence_batch_pipeline sets it).
+%                    Resume redoes recordings made with the other setting; rows
+%                    with an empty 'Motion' column (made before the setting was
+%                    saved) count as not corrected.
+%                    Likewise a recording extracted with another
+%                    ExtractOpts.PeriodicWindow is redone; rows with an empty
+%                    'Duration_window' column count as 'fixed'.
+%
 %   Returns the medians table (one row per recording).
 %
 %   Example -- test on one rat, then the whole study:
@@ -169,6 +186,9 @@ function T = cadence_batch_extract(input_root, output_root, varargin)
     p.addParameter('ShouldStop', [], @(x) isempty(x) || isa(x, 'function_handle'));
     p.addParameter('SaveMapsPDF', false, @islogical);
     p.addParameter('ExpectFilter', '', @(x) ischar(x) || isstring(x));
+    p.addParameter('Workers', 1, @(x) isnumeric(x) && isscalar(x) && x >= 1);
+    p.addParameter('AfterJob', [], @(x) isempty(x) || isa(x, 'function_handle'));
+    p.addParameter('ExpectMotion', '', @(x) any(strcmpi(char(x), {'', 'on', 'off'})));
     p.addParameter('MaskRoot', '', @(x) ischar(x) || isstring(x));
     p.addParameter('UserMasks', 'use', @(x) any(strcmpi(char(x), {'use', 'require', 'off'})));
     p.addParameter('MaskAlign', true, @islogical);
@@ -179,6 +199,8 @@ function T = cadence_batch_extract(input_root, output_root, varargin)
     o.Files   = o.Files(~cellfun(@isempty, o.Files));
     o.MaskRoot = char(o.MaskRoot);  o.UserMasks = lower(char(o.UserMasks));
     if isempty(o.MaskRoot), o.UserMasks = 'off'; end
+    o.Workers = floor(o.Workers);
+    ow = o;  ow.LogFcn = [];  ow.ShouldStop = [];  ow.AfterJob = [];  ow.Jobs = [];    % safe to send to a worker
 
     input_root  = char(input_root);
     output_root = char(output_root);
@@ -260,20 +282,30 @@ function T = cadence_batch_extract(input_root, output_root, varargin)
     % (filter unknown): kept for a single-band run, redone for a hybrid one.
     expect = string(o.ExpectFilter);
     filter_ok = @(f) expect == "" || f == expect || (f == "" && ~startsWith(expect, "hybrid"));
+    % The same for motion correction and for the duration window.
+    want_motion = lower(string(o.ExpectMotion));
+    motion_ok = @(m) want_motion == "" || motion_state(m) == want_motion;
+    want_win = "fixed";
+    if isfield(o.ExtractOpts, 'PeriodicWindow') && ~isempty(o.ExtractOpts.PeriodicWindow) && o.ExtractOpts.PeriodicWindow, want_win = "periodic"; end
+    win_ok = @(w) window_state(w) == want_win;
     % Likewise an arrhythmia recording extracted with the dynamics off
     % (ExtractOpts.ArrDynamics = false) is redone by a run that has them on.
     want_dyn = ~isfield(o.ExtractOpts, 'ArrDynamics') || o.ExtractOpts.ArrDynamics;
     dyn_ok = @(b) ~want_dyn || ismissing(string(b)) || ~contains(string(b), dyn_tag());
     % And a recording extracted with another mask than the one on disk now.
-    mask_want = @(job) expected_mask(o, job);
+    mask_want = @(job) expected_mask(ow, job);
     mask_ok = @(have, job) mask_norm(have) == mask_want(job);
-    todo = false(numel(jobs), 1);  refilter = 0;  redyn = 0;  remask = 0;
+    todo = false(numel(jobs), 1);  refilter = 0;  redyn = 0;  remask = 0;  remotion = 0;  rewin = 0;
     adopt = false(numel(jobs), 1);        % metrics file on disk but no row: summarize it, do not re-extract
     for j = 1:numel(jobs)
         r = find_row(jobs(j));
         already = ~isempty(r) && isfile(jobs(j).metrics_file);
         if already && ~filter_ok(rows{r}.Filter)
             already = false;  refilter = refilter + 1;
+        elseif already && ~motion_ok(get_row(rows{r}, 'Motion'))
+            already = false;  remotion = remotion + 1;
+        elseif already && ~win_ok(get_row(rows{r}, 'Duration_window'))
+            already = false;  rewin = rewin + 1;
         elseif already && ~dyn_ok(rows{r}.Rhythm_basis)
             already = false;  redyn = redyn + 1;
         elseif already && ~mask_ok(get_row(rows{r}, 'Mask'), jobs(j))
@@ -289,6 +321,12 @@ function T = cadence_batch_extract(input_root, output_root, varargin)
     end
     if o.Resume && refilter > 0
         note(sprintf('%d of them were extracted with a different filter than %s and are redone', refilter, expect));
+    end
+    if o.Resume && remotion > 0
+        note(sprintf('%d of them were made with the other motion-correction setting (this run: %s) and are redone', remotion, want_motion));
+    end
+    if o.Resume && rewin > 0
+        note(sprintf('%d of them were extracted with another duration window than %s and are redone', rewin, want_win));
     end
     if o.Resume && remask > 0
         note(sprintf('%d of them were extracted with another tissue mask than the one on disk now and are redone', remask));
@@ -341,143 +379,93 @@ function T = cadence_batch_extract(input_root, output_root, varargin)
     end
 
     n_new = 0;  idx = find(todo)';
-    for jj = 1:numel(idx)
-        j = idx(jj);
-        job = jobs(j);
-        if n_new >= o.MaxFiles, break; end
-        if ~isempty(o.ShouldStop) && o.ShouldStop()
-            logf('STOP requested: stopping before the next recording (done so far is kept).');
-            break;
-        end
-        t_all = tic;
-        logf(sprintf('[%d/%d] %s', jj, numel(idx), job.source));
-
-        row = new_row(job, o.LightsOnHour);
-        Tc = read_camera_table('');
-        row.Extracted_on = string(datestr(now, 'yyyy-mm-dd HH:MM:SS'));
-        row.Name_tag = double(~isempty(o.ArrhythmiaPattern) && ~isempty(regexp(job.file, o.ArrhythmiaPattern, 'once')));
-        disk_full = false;
-        if adopt(j)
-            [done, row, Tc] = adopt_metrics(job, row, filter_ok, dyn_ok, @(lab) mask_ok(lab, job), logf);
-            if done
-                row.Elapsed_s = round(toc(t_all));
-                [rows, done_sources, done_metrics, Tcam] = keep_row(rows, done_sources, done_metrics, Tcam, row, Tc, job, find_row);
-                cadence_write_table(rows_to_table(rows), o.MediansFile, logf);
-                cadence_write_table(Tcam, o.CameraFile, logf);
-                n_new = n_new + 1;
-                continue;
-            end
-            row = new_row(job, o.LightsOnHour);                 % could not be adopted: extract it
-            Tc = read_camera_table('');
-            row.Extracted_on = string(datestr(now, 'yyyy-mm-dd HH:MM:SS'));
-        end
-        try
-            % load (or build, when the caller supplied a Loader) + schema gate
-            t0 = tic;
-            if isempty(o.Loader)
-                S = load(job.source);
-                if isfield(S, 'cmos_all_data'), d = S.cmos_all_data;
-                else, fn = fieldnames(S); d = S.(fn{1}); end
-                clear S
-            else
-                d = o.Loader(job, logf);
-            end
-            [ok, msgs] = schema_gate(d, "conditioned", job.file);
-            for k = 1:numel(msgs), logf(['   ' msgs{k}]); end
-            if ~ok, error('cadence_batch_extract:schema', 'schema FAIL'); end
-            logf(sprintf('   loaded in %.0f s (%d cams, %d frames, %.0f Hz)', toc(t0), d.num_files, size(d.CAM1,3), d.acqFreq));
-
-            % extract
-            eo = o.ExtractOpts;  eo.Log = @(s) logf(['   ' s]);
-            eo.NameTag = ~isempty(o.ArrhythmiaPattern) && ~isempty(regexp(job.file, o.ArrhythmiaPattern, 'once'));
-            ov = override_for(overrides, job.file);
-            if ~isempty(ov), eo.Rhythm = ov; logf(sprintf('   rhythm override: %s', ov)); end
-            [eo, d, row] = apply_user_masks(o, job, d, eo, row, logf);
-            [d, st] = cadence_extract_features(d, eo);
-            row.Features = string(strjoin(st.features, ' '));
-            if isfield(d, 'rhythm')
-                row.Rhythm = string(d.rhythm.class);  row.Capture = string(d.rhythm.capture);
-                row.Rhythm_basis = rhythm_basis(d.rhythm);
-            end
-            row.Name_tag = double(eo.NameTag);
-            row.Filter   = filter_label(d);
-            row.Errors   = string(strjoin(st.errors, ' | '));
-
-            % save (write to a temp name, then rename, so a killed run never
-            % leaves a half-written file with the final name)
-            if o.SaveMetrics
-                t0 = tic;
-                if ~isfolder(job.out_dir), mkdir(job.out_dir); end
-                tmp = [job.metrics_file '.part'];
-                w = whos('d');                       % v7.3 compresses to roughly half of this
-                cadence_require_space(job.out_dir, 0.7 * w.bytes + 0.5e9, 'metrics file');
-                cmos_all_data = d; %#ok<NASGU>
-                try
-                    save(tmp, 'cmos_all_data', '-v7.3');
-                catch ME
-                    if isfile(tmp), delete(tmp); end      % never leave a truncated .part behind
-                    free = cadence_require_space(job.out_dir);
-                    if free < 1e9
-                        error('cadence:diskFull', 'The disk is full (%.2f GB free on the volume holding %s): %s', ...
-                              free / 1e9, job.out_dir, ME.message);
-                    end
-                    rethrow(ME);
-                end
-                clear cmos_all_data
-                if isfile(job.metrics_file), delete(job.metrics_file); end
-                movefile(tmp, job.metrics_file);
-                logf(sprintf('   saved %s in %.0f s', job.metrics_file, toc(t0)));
-                row.Metrics_file = string(job.metrics_file);
-            end
-
-            % cardiac maps PDF (after the metrics are safe on disk)
-            if o.SaveMapsPDF
-                t0 = tic;
-                pdf = maps_pdf_name(job.metrics_file);
-                try
-                    n = cadence_maps_pdf(d, pdf, 'Name', job.file, 'Log', @(s) logf(['   ' s]));
-                    if n > 0, row.Maps_pdf = string(pdf); end
-                    logf(sprintf('   maps PDF: %d page(s) in %.0f s', n, toc(t0)));
-                catch ME
-                    logf(sprintf('   maps PDF FAILED: %s', ME.message));
-                    if strlength(row.Errors) == 0, row.Errors = string(['maps PDF: ' ME.message]);
-                    else, row.Errors = string([char(row.Errors) ' | maps PDF: ' ME.message]); end
-                end
-            end
-
-            % medians: per recording (first voltage / first calcium camera) ...
-            vals = cadence_recording_medians(d);
-            fn = fieldnames(vals);
-            for k = 1:numel(fn), row.(fn{k}) = vals.(fn{k}); end
-            % ... and per camera, so every camera of a multi-camera rig is kept
-            try
-                Tc = cadence_camera_medians(d, 'Meta', camera_meta(row));
-            catch ME
-                logf(sprintf('   per-camera medians FAILED: %s', ME.message));
-            end
-            clear d
-        catch ME
-            row.Errors = string(sprintf('%s%s', char(row.Errors), [' FATAL: ' ME.message]));
-            logf(sprintf('   FAILED: %s', ME.message));
-            disk_full = strcmp(ME.identifier, 'cadence:diskFull');
-        end
-        if disk_full
-            % Nothing was saved for this recording and its row is left as it
-            % was, so the next run picks up exactly here.
-            logf('DISK FULL: stopping the run. Free space on the output volume and run again; Resume continues from this recording.');
-            break;
-        end
-        row.Elapsed_s = round(toc(t_all));
-        logf(sprintf('   done in %.0f s', row.Elapsed_s));
-
-        % replace or append, then persist
-        [rows, done_sources, done_metrics, Tcam] = keep_row(rows, done_sources, done_metrics, Tcam, row, Tc, job, find_row);
-        T = rows_to_table(rows);
-        cadence_write_table(T, o.MediansFile, logf);
-        cadence_write_table(Tcam, o.CameraFile, logf);
-        n_new = n_new + 1;
+    % Everything one recording needs, without the UI handles (a worker process
+    % cannot use them).  One recording = run_one, in this process or in a worker.
+    ctx = struct('o', ow, 'overrides', {overrides}, 'filter_ok', filter_ok, 'dyn_ok', dyn_ok, ...
+                 'mask_ok', mask_ok, 'settings_ok', @(w) motion_ok(w.Motion) && win_ok(w.Duration_window));
+    pool = [];  own_pool = false;
+    if o.Workers > 1 && numel(idx) > 1
+        [pool, own_pool, n_par] = open_pool(min(o.Workers, numel(idx)), logf);
     end
-
+    if ~isempty(pool)
+        % ---- several recordings at a time ----------------------------------------
+        % The workers only write the recording's own files; every shared table
+        % (medians, per-camera, conditioning and polarity logs) is written here.
+        logf(sprintf('%d recordings at a time (parallel workers); each recording''s log is printed when it finishes.', n_par));
+        side = tempname;  mkdir(side);
+        next = 1;  F = parallel.FevalFuture.empty;  Fj = zeros(1, 0);  halt = false;
+        while true
+            while ~halt && numel(F) < n_par && next <= numel(idx) && n_new + numel(F) < o.MaxFiles
+                if ~isempty(o.ShouldStop) && o.ShouldStop()
+                    logf('STOP requested: the recordings already running are finished, no new one is started.');
+                    halt = true;  break;
+                end
+                job = jobs(idx(next));  job.side_dir = fullfile(side, sprintf('%05d', next));
+                logf(sprintf('[%d/%d] started: %s', next, numel(idx), job.source));
+                F(end+1) = parfeval(pool, @run_one, 1, job, adopt(idx(next)), ctx, []); %#ok<AGROW>
+                Fj(end+1) = next;  next = next + 1; %#ok<AGROW>
+            end
+            if isempty(F), break; end
+            drawnow limitrate                                   % keeps the STOP button alive
+            R = [];  k = [];
+            try
+                [k, R] = fetchNext(F, 1);
+            catch ME
+                % run_one catches its own errors, so this is a worker that died
+                k = find(arrayfun(@(q) ~isempty(q.Error) || strcmp(q.State, 'failed'), F), 1);
+                if isempty(k), k = 1; end
+                job = jobs(idx(Fj(k)));
+                logf(sprintf('[%d/%d] WORKER FAILED on %s: %s', Fj(k), numel(idx), job.source, ME.message));
+                logf('   Often too little memory: use fewer recordings at a time. This recording has no row; Resume runs it again.');
+            end
+            if isempty(k), continue; end
+            q = Fj(k);  F(k) = [];  Fj(k) = [];
+            if ~isempty(R)
+                logf(sprintf('[%d/%d] finished: %s', q, numel(idx), jobs(idx(q)).source));
+                for w = 1:numel(R.log), logf(R.log{w}); end
+                merge_job(o, fullfile(side, sprintf('%05d', q)), logf);
+                if R.disk_full
+                    if ~halt, logf('DISK FULL: no new recording is started. Free space on the output volume and run again; Resume continues.'); end
+                    halt = true;
+                else
+                    [rows, done_sources, done_metrics, Tcam] = keep_row(rows, done_sources, done_metrics, Tcam, R.row, R.Tc, jobs(idx(q)), find_row);
+                    cadence_write_table(rows_to_table(rows), o.MediansFile, logf);
+                    cadence_write_table(Tcam, o.CameraFile, logf);
+                    n_new = n_new + 1;
+                end
+            end
+            if ~pool.Connected
+                logf('The parallel pool stopped. The run ends here; everything finished is kept, and Resume continues.');
+                break;
+            end
+        end
+        if own_pool && isvalid(pool), delete(pool); end
+        if isfolder(side), rmdir(side, 's'); end                % our own temporary folder
+    else
+        % ---- one at a time ---------------------------------------------------------
+        for jj = 1:numel(idx)
+            j = idx(jj);
+            job = jobs(j);
+            if n_new >= o.MaxFiles, break; end
+            if ~isempty(o.ShouldStop) && o.ShouldStop()
+                logf('STOP requested: stopping before the next recording (done so far is kept).');
+                break;
+            end
+            logf(sprintf('[%d/%d] %s', jj, numel(idx), job.source));
+            R = run_one(job, adopt(j), ctx, logf);
+            if R.disk_full
+                % Nothing was saved for this recording and its row is left as it
+                % was, so the next run picks up exactly here.
+                logf('DISK FULL: stopping the run. Free space on the output volume and run again; Resume continues from this recording.');
+                break;
+            end
+            % replace or append, then persist
+            [rows, done_sources, done_metrics, Tcam] = keep_row(rows, done_sources, done_metrics, Tcam, R.row, R.Tc, job, find_row);
+            cadence_write_table(rows_to_table(rows), o.MediansFile, logf);
+            cadence_write_table(Tcam, o.CameraFile, logf);
+            n_new = n_new + 1;
+        end
+    end
     T = rows_to_table(rows);
     if ~isempty(rows), cadence_write_table(T, o.MediansFile, logf); end
     if height(Tcam) > 0, cadence_write_table(Tcam, o.CameraFile, logf); end   % refreshed label / time columns
@@ -496,6 +484,174 @@ function T = cadence_batch_extract(input_root, output_root, varargin)
     end
     logf(sprintf('==== finished %s: %d processed ====', datestr(now, 'yyyy-mm-dd HH:MM:SS'), n_new));
     fclose(fid);
+end
+
+
+% =========================================================================
+function R = run_one(job, try_adopt, c, logf)
+% One recording: adopt its metrics file, or load / condition, extract, save.
+% Returns R.row, R.Tc (per-camera rows), R.disk_full, R.log.  logf [] (a
+% parallel worker) collects the log lines in R.log for the client to print.
+    lines = {};
+    if isempty(logf)
+        logf = @collect;
+        if ~exist('compute_lat_50', 'file'), cadence_batch_paths(); end
+    end
+    o = c.o;
+    t_all = tic;
+
+    row = new_row(job, o.LightsOnHour);
+    Tc = read_camera_table('');
+    row.Extracted_on = string(datestr(now, 'yyyy-mm-dd HH:MM:SS'));
+    row.Name_tag = double(~isempty(o.ArrhythmiaPattern) && ~isempty(regexp(job.file, o.ArrhythmiaPattern, 'once')));
+    disk_full = false;
+    if try_adopt
+        [done, row, Tc] = adopt_metrics(job, row, c.filter_ok, c.dyn_ok, @(lab) c.mask_ok(lab, job), logf, c.settings_ok);
+        if done
+            row.Elapsed_s = round(toc(t_all));
+            R = struct('row', row, 'Tc', Tc, 'disk_full', false, 'log', {lines});
+            return;
+        end
+        row = new_row(job, o.LightsOnHour);                 % could not be adopted: extract it
+        Tc = read_camera_table('');
+        row.Extracted_on = string(datestr(now, 'yyyy-mm-dd HH:MM:SS'));
+    end
+    try
+        % load (or build, when the caller supplied a Loader) + schema gate
+        t0 = tic;
+        if isempty(o.Loader)
+            S = load(job.source);
+            if isfield(S, 'cmos_all_data'), d = S.cmos_all_data;
+            else, fn = fieldnames(S); d = S.(fn{1}); end
+            clear S
+        else
+            d = o.Loader(job, logf);
+        end
+        [ok, msgs] = schema_gate(d, "conditioned", job.file);
+        for k = 1:numel(msgs), logf(['   ' msgs{k}]); end
+        if ~ok, error('cadence_batch_extract:schema', 'schema FAIL'); end
+        logf(sprintf('   loaded in %.0f s (%d cams, %d frames, %.0f Hz)', toc(t0), d.num_files, size(d.CAM1,3), d.acqFreq));
+
+        % extract
+        eo = o.ExtractOpts;  eo.Log = @(s) logf(['   ' s]);
+        eo.NameTag = ~isempty(o.ArrhythmiaPattern) && ~isempty(regexp(job.file, o.ArrhythmiaPattern, 'once'));
+        ov = override_for(c.overrides, job.file);
+        if ~isempty(ov), eo.Rhythm = ov; logf(sprintf('   rhythm override: %s', ov)); end
+        [eo, d, row] = apply_user_masks(o, job, d, eo, row, logf);
+        [d, st] = cadence_extract_features(d, eo);
+        row.Features = string(strjoin(st.features, ' '));
+        if isfield(d, 'rhythm')
+            row.Rhythm = string(d.rhythm.class);  row.Capture = string(d.rhythm.capture);
+            row.Rhythm_basis = rhythm_basis(d.rhythm);
+        end
+        row.Name_tag = double(eo.NameTag);
+        row.Filter   = filter_label(d);
+        row = cadence_settings_columns(row, d);
+        row.Errors   = string(strjoin(st.errors, ' | '));
+
+        % save (write to a temp name, then rename, so a killed run never
+        % leaves a half-written file with the final name)
+        if o.SaveMetrics
+            t0 = tic;
+            if ~isfolder(job.out_dir), mkdir(job.out_dir); end
+            tmp = [job.metrics_file '.part'];
+            w = whos('d');                       % v7.3 compresses to roughly half of this
+            cadence_require_space(job.out_dir, 0.7 * w.bytes + 0.5e9, 'metrics file');
+            cmos_all_data = d; %#ok<NASGU>
+            try
+                save(tmp, 'cmos_all_data', '-v7.3');
+            catch ME
+                if isfile(tmp), delete(tmp); end      % never leave a truncated .part behind
+                free = cadence_require_space(job.out_dir);
+                if free < 1e9
+                    error('cadence:diskFull', 'The disk is full (%.2f GB free on the volume holding %s): %s', ...
+                          free / 1e9, job.out_dir, ME.message);
+                end
+                rethrow(ME);
+            end
+            clear cmos_all_data
+            if isfile(job.metrics_file), delete(job.metrics_file); end
+            movefile(tmp, job.metrics_file);
+            logf(sprintf('   saved %s in %.0f s', job.metrics_file, toc(t0)));
+            row.Metrics_file = string(job.metrics_file);
+        end
+
+        % cardiac maps PDF (after the metrics are safe on disk)
+        if o.SaveMapsPDF
+            t0 = tic;
+            pdf = maps_pdf_name(job.metrics_file);
+            try
+                n = cadence_maps_pdf(d, pdf, 'Name', job.file, 'Log', @(s) logf(['   ' s]));
+                if n > 0, row.Maps_pdf = string(pdf); end
+                logf(sprintf('   maps PDF: %d page(s) in %.0f s', n, toc(t0)));
+            catch ME
+                logf(sprintf('   maps PDF FAILED: %s', ME.message));
+                if strlength(row.Errors) == 0, row.Errors = string(['maps PDF: ' ME.message]);
+                else, row.Errors = string([char(row.Errors) ' | maps PDF: ' ME.message]); end
+            end
+        end
+
+        % medians: per recording (first voltage / first calcium camera) ...
+        vals = cadence_recording_medians(d);
+        fn = fieldnames(vals);
+        for k = 1:numel(fn), row.(fn{k}) = vals.(fn{k}); end
+        % ... and per camera, so every camera of a multi-camera rig is kept
+        try
+            Tc = cadence_camera_medians(d, 'Meta', camera_meta(row));
+        catch ME
+            logf(sprintf('   per-camera medians FAILED: %s', ME.message));
+        end
+        clear d
+    catch ME
+        row.Errors = string(sprintf('%s%s', char(row.Errors), [' FATAL: ' ME.message]));
+        logf(sprintf('   FAILED: %s', ME.message));
+        disk_full = strcmp(ME.identifier, 'cadence:diskFull');
+    end
+    row.Elapsed_s = round(toc(t_all));
+    if ~disk_full, logf(sprintf('   done in %.0f s', row.Elapsed_s)); end
+    R = struct('row', row, 'Tc', Tc, 'disk_full', disk_full, 'log', {lines});
+
+    function collect(s)
+        lines{end+1} = s;
+    end
+end
+
+function [pool, own, n] = open_pool(n, logf)
+% A process pool for n recordings at a time; [] (= one at a time) without the
+% Parallel Computing Toolbox or when the pool cannot start.
+    pool = [];  own = false;
+    if ~license('test', 'Distrib_Computing_Toolbox') || isempty(ver('parallel'))
+        logf('Several recordings at a time needs the Parallel Computing Toolbox, which is not installed: running one at a time.');
+        return;
+    end
+    try
+        pool = gcp('nocreate');
+        if isempty(pool)
+            cl = parcluster('Processes');
+            if n > cl.NumWorkers
+                logf(sprintf('This computer allows %d workers; using %d recordings at a time.', cl.NumWorkers, cl.NumWorkers));
+                n = cl.NumWorkers;
+            end
+            pool = parpool(cl, n);  own = true;
+        elseif isa(pool, 'parallel.ThreadPool')
+            logf('A thread pool is open; the batch needs a process pool. Close it (delete(gcp)) to use one. Running one at a time.');
+            pool = [];
+        else
+            n = min(n, pool.NumWorkers);
+        end
+    catch ME
+        logf(sprintf('The parallel pool could not start (%s): running one at a time.', ME.message));
+        pool = [];  own = false;
+    end
+end
+
+function merge_job(o, side_dir, logf)
+    if isempty(o.AfterJob), return; end
+    try
+        o.AfterJob(side_dir);
+    catch ME
+        logf(sprintf('   WARNING: conditioning / polarity log not updated: %s', ME.message));
+    end
 end
 
 
@@ -642,9 +798,22 @@ function [names, types] = row_schema()
     tail  = {'Features','string'; 'Errors','string'; 'Elapsed_s','double'; 'Extracted_on','string'; ...
              'Maps_pdf','string'; 'Filter','string'; ...
              'Rhythm','string'; 'Capture','string'; 'Rhythm_basis','string'; 'Name_tag','double'; ...
-             'Mask','string'; 'Mask_fit','string'};
+             'Mask','string'; 'Mask_fit','string'; ...
+             'Motion','string'; 'Motion_px','double'; 'Motion_ratio','double'; 'Motion_cams','string'; ...
+             'Duration_window','string'};
     all = [meta; mets; tail];
     names = all(:,1);  types = all(:,2);
+end
+
+function s = motion_state(m)
+% "on" / "off" from the Motion column; empty (not recorded) counts as off
+    m = string(m);
+    if ismissing(m) || m == "" || m == "not corrected", s = "off"; else, s = "on"; end
+end
+
+function s = window_state(w)
+    w = string(w);
+    if ismissing(w) || w == "", s = "fixed"; else, s = w; end
 end
 
 function s = filter_label(d)
@@ -798,7 +967,7 @@ function [rows, done_sources, done_metrics, Tcam] = keep_row(rows, done_sources,
     Tcam = [Tcam(~old, :); Tc];
 end
 
-function [done, row, Tc] = adopt_metrics(job, row, filter_ok, dyn_ok, mask_ok, logf)
+function [done, row, Tc] = adopt_metrics(job, row, filter_ok, dyn_ok, mask_ok, logf, settings_ok)
 % A metrics file exists but the medians CSV has no row for it (the CSV was
 % lost, or truncated by a full disk).  Read the saved file and fill the row
 % from it: seconds instead of a re-extraction.  done = false (extract it
@@ -817,6 +986,10 @@ function [done, row, Tc] = adopt_metrics(job, row, filter_ok, dyn_ok, mask_ok, l
         row.Filter = filter_label(d);
         if ~filter_ok(row.Filter)
             logf(sprintf('   existing metrics file was made with filter "%s": extracting again', row.Filter));  return;
+        end
+        row = cadence_settings_columns(row, d);
+        if ~settings_ok(row)
+            logf(sprintf('   existing metrics file was made with motion "%s", duration window "%s": extracting again', row.Motion, row.Duration_window));  return;
         end
         row.Features = string(strjoin(fieldnames(d.ep_metrics)', ' '));
         if isfield(d, 'rhythm') && isstruct(d.rhythm)

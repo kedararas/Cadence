@@ -97,7 +97,8 @@ made this way holds the 100 Hz stacks, so opening it in the apps gives
 100 Hz results.
 
 Conditioning reproduces the app's EXECUTE SIGNAL CONDITIONING with its
-dropdown defaults, in the app's stage order: SNR map, drift correction, SVD
+dropdown defaults, in the app's stage order: SNR map, motion correction (when
+switched on; on the raw frames), drift correction, SVD
 denoising (rank 15, 5 x 5 binning fallback; rank 8 before 2026-12), temporal filter [0, 50] Hz,
 normalization, polarity check (post-stimulus deflection, shape fallback),
 ensemble averaging on `analog1` (auto-detected beats when there is no pacing
@@ -118,7 +119,9 @@ re-extracted; one with a converted file is only re-conditioned. A recording
 conditioned or extracted with a different temporal filter than the run asks
 for is re-conditioned and re-extracted rather than skipped, so one medians
 table never mixes filters (files from before the filter was recorded count as
-single-band). `'Resume',
+single-band). The same holds for the motion-correction setting (files from
+before it was recorded count as not corrected) and for the duration window
+(fixed or periodic). `'Resume',
 false` re-extracts everything from the conditioned files, `'Recondition',
 true` rebuilds the conditioned files from the converted ones (use this after
 changing `ConditionOpts`; a conditioned file is never conditioned again),
@@ -134,6 +137,41 @@ stage that throws fails the recording (nothing saved, `FATAL` in its row;
 
 The conditioned tree is exactly what `run_cadence_batch(<processed_root>/conditioned,
 <metrics_root>)` re-extracts, so the last stage can be re-run on its own.
+
+### Motion correction and beat-linked motion (v1.0.4)
+
+Motion correction is off by default (`'ConditionOpts', struct('Motion', true)`,
+or MOTION CORRECTION = YES in the window). Whether it is on or off, the batch
+measures how far the tissue moves with each paced beat, on the raw frames
+(`cadence_beat_motion`), and writes it to the medians table and the Recordings
+sheet:
+
+| Column | Meaning |
+|---|---|
+| `Motion` | `not corrected`, `corrected`, or `requested, not applied` (no beat found); empty = not recorded |
+| `Motion_px` | peak displacement within the beat, in pixels, camera that moves most |
+| `Motion_ratio` | that peak divided by the displacement before the stimulus |
+| `Motion_cams` | the same for every camera |
+
+It is a measurement only: it never switches the correction on. Judge by the
+pixels. On seven test recordings the still ones (slice, wedge, VT) read 0.06 px
+or less and the moving whole hearts 0.18–0.48 px; the ratio overlapped. Check
+where the line falls on your own recordings, then use one setting for the whole
+study. Recordings without a stimulus are not measured.
+
+### Fast pacing: periodic window (v1.0.4)
+
+`'ExtractOpts', struct('PeriodicWindow', true)`, or the Periodic window box,
+reads durations past the end of the beat window as one period of a repeating
+beat (see `window_duration`). Off by default; `Duration_window` records it.
+
+### Several recordings at a time (v1.0.4)
+
+`'Workers', 4`, or RECORDINGS AT A TIME in the window, processes that many
+recordings at once. It needs the Parallel Computing Toolbox; without it the run
+goes one at a time and says so. Each recording needs its own memory, so start
+low and watch the memory use. The shared tables are written by the main process
+only. STOP lets the recordings already running finish.
 
 ## Hand-drawn tissue masks (v1.0.4)
 
@@ -498,6 +536,24 @@ Condition and Concentration from the File column every time it is built, so
 an older medians CSV (written when only bare `IP` was recognised) is
 summarized correctly, and the grouped sheets keep each condition and
 concentration apart. Test: `cadence_parse_recording_name_test`.
+
+### APD50 and APD80 alternans columns (v1.0.4)
+
+Concordance, APD dispersion and one APD alternans ratio come from a level the
+code chooses for each recording (the deepest level that covers enough of the
+tissue). Those columns now say "auto level", and `apd_level_v` gives the level.
+Two recordings at different levels cannot be compared, so the same quantities
+are also given at both fixed levels in every recording:
+
+| Columns (`apd50_…` and `apd80_…`) | Meaning |
+|---|---|
+| `_conc_v` | concordance; empty when no pixel has alternans > 15% |
+| `_alt_frac_v` | fraction of the mapped pixels with alternans > 15% |
+| `_alt_cov_v` | fraction of the activated pixels that have a value at this level |
+| `_disp_v` | SD of the APD map (ms) |
+
+They are computed from the saved metrics file, so `cadence_recompute_medians`
+fills them for recordings extracted earlier.
 
 ## Beat-windowed columns and ensemble validity
 
