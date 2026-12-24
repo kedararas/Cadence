@@ -12,17 +12,22 @@ function [d, status] = cadence_condition_data(d, opts)
 %
 %   Stage order (the app's), each on every CAM<n>:
 %     1  SNR map            extract_snr_mask            -> CAM<n>_SNR   (always)
-%     2  drift correction   remove_Drift                               [Drift]
-%     3  SVD denoising      denoise_svd(., SVDRank), which also removes
+%     2  motion correction  correct_motion (trackCardiacMotion) to the frame before
+%                           the first beat, on the RAW frames          [Motion]
+%                           (before drift: remove_Drift subtracts each
+%                           pixel's mean, i.e. the tissue texture that
+%                           the tracker follows. Was after the temporal
+%                           filter until 2026-12-23, where it left most
+%                           of a known 3 px motion artifact in APD80.)
+%     3  drift correction   remove_Drift                               [Drift]
+%     4  SVD denoising      denoise_svd(., SVDRank), which also removes
 %                           camera row noise (remove_row_noise); a camera the SVD
 %                           cannot be applied to gets 5 x 5 binning     [SVD]
 %                           -> CAM<n>_svd_rank (rank kept; 0 = binning fallback)
 %                           -> CAM<n>_destripe_rows (rows corrected; 0 = not
 %                              applied; absent when Destripe is false)
-%     4  spatial binning    binning(., BinSize)                        [Binning]
-%     5  temporal filter    filter_data(., acqFreq, FilterHz)          [FilterHz]
-%     6  motion correction  trackCardiacMotion to the frame before
-%                           the first beat                              [Motion]
+%     5  spatial binning    binning(., BinSize)                        [Binning]
+%     6  temporal filter    filter_data(., acqFreq, FilterHz)          [FilterHz]
 %     7  normalization      normalize_data                             [Normalize]
 %     8  polarity check     a camera with a DECLARED orientation
 %                           (CameraInverted) is oriented as declared and the
@@ -188,7 +193,39 @@ function [d, status] = cadence_condition_data(d, opts)
     end
     status.timing.snr = toc(t0);
 
-    % ---- 2) drift correction ---------------------------------------------
+    % ---- 2) motion artifact correction (on the RAW frames) ----------------
+    % Before drift correction: the tracker follows the static tissue texture,
+    % and remove_Drift subtracts each pixel's mean, which removes that texture.
+    t0 = tic;
+    try
+        if P.Motion
+            if isfield(d, 'analog1') && ~isempty(d.analog1)
+                [~, locs] = findpeaks(d.analog1);
+            else
+                % auto_detect_peaks returns a binary onset vector (one output)
+                locs = find(auto_detect_peaks(d.CAM1));
+            end
+            if isempty(locs)
+                say('Motion correction skipped: no beat found to choose a reference frame.');
+            else
+                ref_frame = max(1, locs(1) - 1);
+                dm = d;       % commit only if every camera succeeds
+                for i = 1:d.num_files
+                    f = sprintf('CAM%d', i);
+                    dm = correct_motion(dm, f, ref_frame);
+                end
+                d = dm;
+                say('Motion correction done to remove motion artifacts.');
+            end
+        else
+            say('Motion correction option was NOT selected for signal processing');
+        end
+    catch ME
+        fail('motion', ME);
+    end
+    status.timing.motion = toc(t0);
+
+    % ---- 3) drift correction ---------------------------------------------
     t0 = tic;
     try
         if P.Drift
@@ -205,7 +242,7 @@ function [d, status] = cadence_condition_data(d, opts)
     end
     status.timing.drift = toc(t0);
 
-    % ---- 3) SVD denoising (with binning fallback) -------------------------
+    % ---- 4) SVD denoising (with binning fallback) -------------------------
     t0 = tic;
     try
         if P.SVD
@@ -241,7 +278,7 @@ function [d, status] = cadence_condition_data(d, opts)
     end
     status.timing.svd = toc(t0);
 
-    % ---- 4) spatial binning ----------------------------------------------
+    % ---- 5) spatial binning ----------------------------------------------
     t0 = tic;
     try
         if P.Binning
@@ -258,7 +295,7 @@ function [d, status] = cadence_condition_data(d, opts)
     end
     status.timing.binning = toc(t0);
 
-    % ---- 5) temporal filtering -------------------------------------------
+    % ---- 6) temporal filtering -------------------------------------------
     t0 = tic;
     try
         if ~isempty(P.FilterHz) && P.FilterHz > 0
@@ -275,36 +312,6 @@ function [d, status] = cadence_condition_data(d, opts)
         fail('filter', ME);
     end
     status.timing.filter = toc(t0);
-
-    % ---- 6) motion artifact correction -----------------------------------
-    t0 = tic;
-    try
-        if P.Motion
-            if isfield(d, 'analog1') && ~isempty(d.analog1)
-                [~, locs] = findpeaks(d.analog1);
-            else
-                % auto_detect_peaks returns a binary onset vector (one output)
-                locs = find(auto_detect_peaks(d.CAM1));
-            end
-            if isempty(locs)
-                say('Motion correction skipped: no beat found to choose a reference frame.');
-            else
-                ref_frame = max(1, locs(1) - 1);
-                dm = d;       % commit only if every camera succeeds
-                for i = 1:d.num_files
-                    f = sprintf('CAM%d', i);
-                    dm.(f) = trackCardiacMotion(dm.(f), 'RefFrame', ref_frame);
-                end
-                d = dm;
-                say('Motion correction done to remove motion artifacts.');
-            end
-        else
-            say('Motion correction option was NOT selected for signal processing');
-        end
-    catch ME
-        fail('motion', ME);
-    end
-    status.timing.motion = toc(t0);
 
     % ---- 7) normalization ------------------------------------------------
     t0 = tic;

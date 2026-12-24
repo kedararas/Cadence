@@ -18,7 +18,7 @@ function [videoTracked, D, videoNorm] = trackCardiacMotion(video, varargin)
 %     (2) Compute a dense, non-rigid displacement field from each test
 %         frame to a single reference frame using multi-level diffeomorphic
 %         demons registration (IMREGDEMONS). The field is computed on the
-%         NORMALIZED video but applied (with IMWARP) to the ORIGINAL
+%         NORMALIZED video but applied (linear warp) to the ORIGINAL
 %         fluorescence frames, so downstream electrophysiology analysis
 %         sees motion-corrected raw data with its fluorescence content
 %         untouched.
@@ -205,8 +205,7 @@ function [videoTracked, D, videoNorm] = trackCardiacMotion(video, varargin)
         end
 
         % (3) warp the ORIGINAL (un-normalized) frame with Dk
-        videoTracked(:,:,k) = imwarp(video(:,:,k), Dk, ...
-                                     'FillValues', 0, 'SmoothEdges', true);
+        videoTracked(:,:,k) = warpFrame(video(:,:,k), Dk);
 
         if o.Verbose && mod(k, reportStep) == 0
             fprintf('  %4d / %4d  (%.1f%%)  elapsed %.1fs\n', ...
@@ -217,6 +216,20 @@ function [videoTracked, D, videoNorm] = trackCardiacMotion(video, varargin)
     if o.Verbose
         fprintf('Done in %.1f s.\n', toc);
     end
+end
+
+% ========================================================================
+function Iw = warpFrame(I, Dk)
+%WARPFRAME  Linear warp, Iw(p) = I(p + Dk(p)), as IMWARP.
+%
+%   Positions outside the frame take the nearest edge pixel. IMWARP fills
+%   them with a constant; on raw camera counts a fill of 0 is thousands of
+%   counts below the tissue and leaves large spikes along the frame edges.
+    [H, W]   = size(I);
+    [xq, yq] = meshgrid(single(1:W), single(1:H));
+    xq = min(max(xq + single(Dk(:,:,1)), 1), W);
+    yq = min(max(yq + single(Dk(:,:,2)), 1), H);
+    Iw = interp2(I, xq, yq, 'linear');
 end
 
 % ========================================================================
