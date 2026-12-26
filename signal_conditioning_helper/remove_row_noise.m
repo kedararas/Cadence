@@ -44,9 +44,16 @@ function [x, info] = remove_row_noise(x, varargin)
 %     'RowSigma'       sigma, rows, of the across-row smooth removed from the
 %                      estimate (default 4); Inf = subtract the raw estimate
 %
+%   Rows next to a gap (tissue rows skipped for lack of background) are left
+%   unchanged too, up to 2*RowSigma rows from it: there the across-row smooth
+%   sees one side only, so scattered light is not cancelled and is subtracted
+%   from the tissue. In the Fig 3 rat this drew a line across the APD80 map
+%   (rows 100-101 next to the gap 69-99, +2.7 ms; fixed 2026-12-26).
+%
 %   OUTPUTS
 %     x      corrected stack (unchanged if info.applied is false)
 %     info   struct: .applied, .reason, .rows_corrected, .rows_total,
+%            .rows_near_gap (rows left unchanged beside a gap),
 %            .tissue_row_coverage, .background_px, .tissue_px,
 %            .row_noise_rms (median over corrected rows of the std over time
 %            of the removed offset, input units), .background (mask used)
@@ -70,6 +77,7 @@ function [x, info] = remove_row_noise(x, varargin)
 
     [R, C, T] = size(x);
     info = struct('applied', false, 'reason', '', 'rows_corrected', 0, 'rows_total', R, ...
+                  'rows_near_gap', 0, ...
                   'tissue_row_coverage', NaN, 'background_px', 0, 'tissue_px', NaN, ...
                   'row_noise_rms', NaN, 'background', []);
     if T < 3 || R < 2 || C < 2
@@ -115,6 +123,18 @@ function [x, info] = remove_row_noise(x, varargin)
         w = double(isfinite(off(:, 1)));  o0 = off;  o0(~isfinite(o0)) = 0;
         sm = conv2(o0, h, 'same') ./ max(conv2(w, h, 'same'), eps);
         off = off - sm;
+
+        % rows beside a gap in the tissue rows: one-sided smooth, not usable
+        % (the frame border, never estimated, does not count as a gap)
+        e   = min(3, floor(min(R, C) / 4));
+        gap = trow & w == 0;  gap([1:e, end-e+1:end]) = false;
+        if any(gap)
+            g = ceil(2 * o.RowSigma);
+            near = conv(double(gap), ones(2*g + 1, 1), 'same') > 0.5 & w > 0;
+            off(near, :) = NaN;
+            rows = rows(~near(rows));  info.rows_near_gap = nnz(near);
+            if isempty(rows), info.reason = 'every row is beside a gap';  return; end
+        end
     end
     off(~isfinite(off)) = 0;
     x = x - reshape(off, R, 1, T);

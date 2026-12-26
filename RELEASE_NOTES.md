@@ -45,11 +45,17 @@ from the same commit. An internal batch-tools export labelled v1.0.4 (18 Decembe
       pixels.
   - **Frame edges:** pixels moved in from outside the frame take the nearest edge
     value instead of 0.
-  - Motion correction is still **off by default**, and with it off the
-    conditioned output is unchanged. Use it for recordings that show motion with
-    each beat. On recordings with almost no motion it can add error.
+  - Motion correction is still **off by default**, and with it off this change
+    does not affect the conditioned output. Use it for recordings that show
+    motion with each beat. On recordings with almost no motion it can add error.
   - Recordings conditioned in v1.0.3 or earlier with motion correction on should
     be conditioned again.
+- **Camera row noise (*results*, some recordings):** rows beside a gap in the
+  correction are now left alone. Where the heart leaves too little background
+  beside some rows, those rows are skipped, and the first rows corrected next to
+  them could pick up scattered light and show as a horizontal line in the maps
+  (one rat voltage recording: +2.7 ms in APD80 on two rows). Recordings with no
+  skipped tissue rows are unchanged.
 
 **Changes since v1.0.3, batch tools** (`batch_extraction_helper/`)
 
