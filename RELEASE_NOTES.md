@@ -102,7 +102,8 @@ from the same commit. An internal batch-tools export labelled v1.0.4 (18 Decembe
   - **Records:** the medians CSV gains `Mask` (what was used) and `Mask_fit`
     columns, and the metrics file gets `cmos_all_data.user_mask`. Resume
     redoes recordings whose mask changed since they were extracted.
-  - **Default:** `'use'`. With no mask files, results are identical to v1.0.3.
+  - **Default:** `'use'`. With no mask files, the automatic masks are used as in
+    v1.0.3.
 - **Declared polarity (*results*):**
   - Each camera's orientation is now declared from its signal type: voltage
     inverted, calcium upright. Other options are INVERT / DON'T INVERT /
@@ -114,8 +115,8 @@ from the same commit. An internal batch-tools export labelled v1.0.4 (18 Decembe
   - The data check still runs and logs a confident disagreement.
   - Existing conditioned files that disagree are flipped and re-extracted.
 - **Periodic-window durations:** an opt-in engine for APD/CaTD at fast pacing
-  (`PeriodicWindow`). **Default off:** output identical to v1.0.3 and to the
-  apps.
+  (`PeriodicWindow`). **Default off:** durations are measured as in v1.0.3 and
+  in the apps.
 - **APD spatial dispersion:** a new medians column, `apd_disp_v`. It was
   already computed by the substrate analysis but never exported.
 - **alignImages:** the unused SURF method is removed. The intensity method the
