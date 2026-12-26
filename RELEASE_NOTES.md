@@ -9,7 +9,7 @@ when you publish, and attach the platform installer/DMG as a release asset.
 
 The release used for the revised CADENCE manuscript. It corrects how motion
 correction was applied in v1.0.3 and adds batch tools. Both platforms are built
-from the same commit. An internal batch-tools export labelled v1.0.4 (18 December
+from the same app code. An internal batch-tools export labelled v1.0.4 (18 December
 2026) predates the motion fix; replace it with this release.
 
 **Install**
@@ -45,7 +45,7 @@ from the same commit. An internal batch-tools export labelled v1.0.4 (18 Decembe
       pixels.
   - **Frame edges:** pixels moved in from outside the frame take the nearest edge
     value instead of 0.
-  - Motion correction is still **off by default**, and with it off this change
+  - In the app, motion correction is still **off by default**, and with it off this change
     does not affect the conditioned output. Use it for recordings that show
     motion with each beat. On recordings with almost no motion it can add error.
   - Recordings conditioned in v1.0.3 or earlier with motion correction on should
@@ -60,6 +60,10 @@ from the same commit. An internal batch-tools export labelled v1.0.4 (18 Decembe
 
 **Changes since v1.0.3, batch tools** (`batch_extraction_helper/`)
 
+- **Motion correction is on by default in the batch (*results*)**, in the window
+  and in scripts; in the app it stays off. Turn it off with MOTION CORRECTION =
+  NO, or `'ConditionOpts', struct('Motion', false)`. Resuming a folder processed
+  without it redoes those recordings.
 - **Motion setting recorded and checked.** Each conditioned file and the medians
   table say whether motion correction was used. A resumed run redoes recordings
   made with the other setting; files without the record count as not corrected.

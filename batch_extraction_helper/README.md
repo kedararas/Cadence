@@ -50,7 +50,8 @@ holds `.tif` volumes or SciMedia `.gsh/.gsd` pairs is one recording (the Data
 Conversion app's rules: the files are its cameras in directory order, or, for
 legacy folders where every file ends in a camera letter A-D, one recording per
 letter-stripped name). Each recording is converted, conditioned with the
-Signal Conditioning app's default settings and extracted in turn.
+Signal Conditioning app's default settings, plus motion correction, and
+extracted in turn.
 
 ```
 raw_root/ZT2_8am/R2/05-Rat-R2-20250511-8AM-Baseline-200ms-3v/01_voltage.gsh  (+.gsd, 02_calcium.gsh ...)
@@ -92,18 +93,19 @@ AP/Ca rise times and DF/RI/OI then come from the 100 Hz data, which the 50 Hz
 filter slows and smooths, and every other metric from the 50 Hz data, which
 keeps repolarization-based metrics at their 50 Hz noise level. The medians
 `Filter` column reads `hybrid 100/50 Hz`. It needs ensemble averaging. Pick a
-single band (e.g. `[0, 50]`) to reproduce the app exactly. A conditioned file
+single band (e.g. `[0, 50]`) and MOTION CORRECTION = NO to reproduce the app's
+defaults exactly. A conditioned file
 made this way holds the 100 Hz stacks, so opening it in the apps gives
 100 Hz results.
 
 Conditioning reproduces the app's EXECUTE SIGNAL CONDITIONING with its
-dropdown defaults, in the app's stage order: SNR map, motion correction (when
-switched on; on the raw frames), drift correction, SVD
+dropdown defaults, in the app's stage order: SNR map, motion correction (on by
+default here, off in the app; on the raw frames), drift correction, SVD
 denoising (rank 15, 5 x 5 binning fallback; rank 8 before 2026-12), temporal filter [0, 50] Hz,
 normalization, polarity check (post-stimulus deflection, shape fallback),
 ensemble averaging on `analog1` (auto-detected beats when there is no pacing
 channel), SNR >= 2 tissue mask, `conditioned` stamp and QC log. Spatial
-binning and motion correction are off, as in the app. Change any of these with
+binning is off, as in the app. Change any of these with
 `'ConditionOpts'` (fields `Drift, SVD, SVDRank, Binning, BinSize, FilterHz,
 LowBandHz, Motion, Normalize, Ensemble, MaskFloor`, see `cadence_condition_data.m`;
 the hybrid is `struct('FilterHz', 100, 'LowBandHz', 50)`; the command-line
@@ -140,8 +142,13 @@ The conditioned tree is exactly what `run_cadence_batch(<processed_root>/conditi
 
 ### Motion correction and beat-linked motion (v1.0.4)
 
-Motion correction is off by default (`'ConditionOpts', struct('Motion', true)`,
-or MOTION CORRECTION = YES in the window). Whether it is on or off, the batch
+Motion correction is **on by default** in the batch, in the window and in
+scripts; the app's own default is off. Turn it off with MOTION CORRECTION = NO,
+or `'ConditionOpts', struct('Motion', false)`. It adds several minutes per
+camera to a 4000-frame recording. Recordings made without it are redone when a
+folder is resumed, so one table never mixes the two. On 25 paced rat recordings
+it lowered the local variation of the duration maps in 48 of 49 camera views;
+on tissue that barely moves (slice, wedge) it can add a little error. Whether it is on or off, the batch
 measures how far the tissue moves with each paced beat, on the raw frames
 (`cadence_beat_motion`), and writes it to the medians table and the Recordings
 sheet:
@@ -153,11 +160,12 @@ sheet:
 | `Motion_ratio` | that peak divided by the displacement before the stimulus |
 | `Motion_cams` | the same for every camera |
 
-It is a measurement only: it never switches the correction on. Judge by the
-pixels. On seven test recordings the still ones (slice, wedge, VT) read 0.06 px
-or less and the moving whole hearts 0.18–0.48 px; the ratio overlapped. Check
-where the line falls on your own recordings, then use one setting for the whole
-study. Recordings without a stimulus are not measured.
+It is a measurement only: it never switches the correction on or off. Judge by
+the pixels. On seven test recordings the still ones (slice, wedge, VT) read 0.06 px
+or less and the moving whole hearts 0.18–0.48 px; the ratio overlapped. Use
+one setting for the whole study. In the one VT recording tested (0.06 px),
+correction left DF unchanged but raised RI and OI by about 0.1 and halved the
+number of phase singularities, so never mix settings in arrhythmia results. Recordings without a stimulus are not measured.
 
 ### Fast pacing: periodic window (v1.0.4)
 

@@ -46,7 +46,9 @@ function T = cadence_batch_pipeline(raw_root, processed_root, metrics_root, vara
 %                    .gsh headers always carry it.
 %     'ConditionOpts' struct for cadence_condition_data (Drift, SVD, SVDRank,
 %                    Binning, BinSize, FilterHz, LowBandHz, Motion, Normalize,
-%                    Ensemble, MaskFloor).  Default struct() = the app's defaults.
+%                    Ensemble, MaskFloor).  Default struct() = the app's defaults,
+%                    except that motion correction is ON (the app: off). For the
+%                    app's result pass struct('Motion', false).
 %                    HYBRID FILTER (batch only):
 %                      struct('FilterHz', 100, 'LowBandHz', 50)
 %                    conditions at 100 Hz and also stores a 50 Hz ensemble
@@ -335,6 +337,9 @@ function T = cadence_batch_pipeline(raw_root, processed_root, metrics_root, vara
     if ~isfolder(metrics_root),   mkdir(metrics_root);   end
     % Conditioned files made with a different temporal filter are re-conditioned
     % before extraction (and their medians redone), so one run never mixes filters.
+    % Motion correction is on unless the caller sets it (batch default since
+    % 2026-12-26; cadence_condition_data alone keeps the app's default, off).
+    if ~isfield(o.ConditionOpts, 'Motion') || isempty(o.ConditionOpts.Motion), o.ConditionOpts.Motion = true; end
     want_filter = requested_filter(o.ConditionOpts);
     ol = o;  ol.LogFcn = [];  ol.ShouldStop = [];       % no UI handles: the loader may run in a worker
     loader      = @(job, logf) pipeline_loader(job, logf, ol, want_filter);
