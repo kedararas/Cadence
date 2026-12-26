@@ -21,10 +21,19 @@ function [x, info] = remove_row_noise(x, varargin)
 %   AP/CaT-shaped signal, locked to the beat, 9-18% of the tissue signal
 %   within 10 px of the heart falling to ~3% at 60 px (Fig 4 rat, 2026-12).
 %   It varies smoothly from row to row, whereas the camera offset is
-%   independent from row to row. Only the row-to-row part of the estimate is
-%   therefore removed: per frame, the estimate minus its Gaussian smooth across
-%   rows ('RowSigma'). Subtracting the raw estimate instead takes a few % of
+%   independent from row to row. The smooth part is therefore taken out first:
+%   per frame, each background pixel minus the Gaussian smooth of the
+%   background pixels above and below it in the same COLUMN ('RowSigma'); the
+%   row's offset is the median of what is left. Skipping this takes a few % of
 %   tissue signal out of each row and shortened Ca durations by ~2 ms.
+%
+%   The smooth is done per column, before the row median, because the set of
+%   background columns changes from row to row. Smoothing the row medians
+%   instead (used until 2026-12-26) turns such a change into a step in the
+%   scattered light, which was subtracted from the tissue and drew horizontal
+%   lines in the maps (Fig 3 rat: APD80 +2.7 ms at rows 100-101, beside rows
+%   with no usable background; CaTD80 +1.2 ms at row 108, where the background
+%   goes from 38 to 47 px).
 %
 %   INPUTS
 %     x      [rows x cols x frames] stack (any stage; denoise_svd applies it
@@ -34,26 +43,21 @@ function [x, info] = remove_row_noise(x, varargin)
 %     'Background'     [rows x cols] logical: pixels with no tissue signal.
 %                      Default: detected from the data (see METHOD).
 %     'MinBackground'  background pixels a row needs to be corrected
-%                      (default 10); rows with fewer are left unchanged.
+%                      (default 10); rows with fewer are left unchanged. Only
+%                      pixels with background both above and below them in
+%                      their column count (see METHOD).
 %     'MinRowCoverage' fraction of the tissue rows that must have enough
 %                      background (default 0.5). Below it (tissue fills the
 %                      field of view) nothing is changed: correcting only
 %                      some rows would itself create a row pattern.
 %     'Dilate'         guard distance, px, between the detected tissue and
 %                      the background (default 8)
-%     'RowSigma'       sigma, rows, of the across-row smooth removed from the
-%                      estimate (default 4); Inf = subtract the raw estimate
-%
-%   Rows next to a gap (tissue rows skipped for lack of background) are left
-%   unchanged too, up to 2*RowSigma rows from it: there the across-row smooth
-%   sees one side only, so scattered light is not cancelled and is subtracted
-%   from the tissue. In the Fig 3 rat this drew a line across the APD80 map
-%   (rows 100-101 next to the gap 69-99, +2.7 ms; fixed 2026-12-26).
+%     'RowSigma'       sigma, rows, of the smooth along each column (default
+%                      4); Inf = no smooth, subtract the raw row median
 %
 %   OUTPUTS
 %     x      corrected stack (unchanged if info.applied is false)
 %     info   struct: .applied, .reason, .rows_corrected, .rows_total,
-%            .rows_near_gap (rows left unchanged beside a gap),
 %            .tissue_row_coverage, .background_px, .tissue_px,
 %            .row_noise_rms (median over corrected rows of the std over time
 %            of the removed offset, input units), .background (mask used)
@@ -65,6 +69,11 @@ function [x, info] = remove_row_noise(x, varargin)
 %     everything farther than 'Dilate' px from the tissue, excluding the
 %     3-px frame border. A median is used across the row so a few tissue
 %     pixels mistaken for background do not bias the estimate.
+%
+%     A background pixel is used only if the smooth has background on both
+%     sides of it: at least 60% of the full kernel weight above it and below
+%     it. With background on one side only, scattered light, which falls off
+%     with distance from the heart, is not cancelled.
 
     p = inputParser;
     p.addParameter('Background',     [],  @(v) isempty(v) || islogical(v) || isnumeric(v));
@@ -77,7 +86,6 @@ function [x, info] = remove_row_noise(x, varargin)
 
     [R, C, T] = size(x);
     info = struct('applied', false, 'reason', '', 'rows_corrected', 0, 'rows_total', R, ...
-                  'rows_near_gap', 0, ...
                   'tissue_row_coverage', NaN, 'background_px', 0, 'tissue_px', NaN, ...
                   'row_noise_rms', NaN, 'background', []);
     if T < 3 || R < 2 || C < 2
@@ -101,7 +109,16 @@ function [x, info] = remove_row_noise(x, varargin)
     end
     info.background = bg;  info.background_px = nnz(bg);  info.tissue_px = nnz(tissue);
 
-    nbg  = sum(bg, 2);
+    use = bg;                                             % background pixels that count
+    if isfinite(o.RowSigma)
+        n = ceil(3 * o.RowSigma);  h = exp(-0.5 * ((-n:n)' / o.RowSigma).^2);
+        w = double(bg);  one = sum(h(1:n));               % full weight of one side
+        side = @(k) conv2(w, k, 'same') >= 0.6 * one;
+        use = bg & side([h(1:n); zeros(n+1, 1)]) & side([zeros(n+1, 1); h(n+2:end)]);
+        W = conv2(w, h, 'same');
+    end
+
+    nbg  = sum(use, 2);
     rows = find(nbg >= o.MinBackground);
     trow = any(tissue, 2);
     info.tissue_row_coverage = mean(nbg(trow) >= o.MinBackground);
@@ -111,30 +128,24 @@ function [x, info] = remove_row_noise(x, varargin)
         return;
     end
 
-    off = nan(R, T);                                      % rows x frames
-    for r = rows'
-        c = find(bg(r, :));
-        B = reshape(x(r, c, :), numel(c), T);             % bg pixels x frames
-        off(r, :) = median(B - median(B, 2), 1);
-    end
+    % background pixels x frames, each minus its temporal median and minus the
+    % smooth along its column
+    px = find(bg);  [pr, pc] = ind2sub([R, C], px);
+    B  = reshape(x, R * C, T);  B = B(px, :);
+    B  = B - median(B, 2);
     if isfinite(o.RowSigma)
-        % across-row smooth (normalized: rows without an estimate do not count)
-        h = exp(-0.5 * ((-ceil(3 * o.RowSigma):ceil(3 * o.RowSigma))' / o.RowSigma).^2);
-        w = double(isfinite(off(:, 1)));  o0 = off;  o0(~isfinite(o0)) = 0;
-        sm = conv2(o0, h, 'same') ./ max(conv2(w, h, 'same'), eps);
-        off = off - sm;
-
-        % rows beside a gap in the tissue rows: one-sided smooth, not usable
-        % (the frame border, never estimated, does not count as a gap)
-        e   = min(3, floor(min(R, C) / 4));
-        gap = trow & w == 0;  gap([1:e, end-e+1:end]) = false;
-        if any(gap)
-            g = ceil(2 * o.RowSigma);
-            near = conv(double(gap), ones(2*g + 1, 1), 'same') > 0.5 & w > 0;
-            off(near, :) = NaN;
-            rows = rows(~near(rows));  info.rows_near_gap = nnz(near);
-            if isempty(rows), info.reason = 'every row is beside a gap';  return; end
+        for c = unique(pc)'
+            k = find(pc == c);  q = pr(k);
+            Y = zeros(R, T, 'like', B);  Y(q, :) = B(k, :);
+            sm = conv2(Y, h, 'same');
+            B(k, :) = B(k, :) - sm(q, :) ./ W(q, c);
         end
+    end
+
+    off = nan(R, T);                                      % rows x frames
+    use = use(px);
+    for r = rows'
+        off(r, :) = median(B(pr == r & use, :), 1);
     end
     off(~isfinite(off)) = 0;
     x = x - reshape(off, R, 1, T);

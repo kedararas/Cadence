@@ -50,12 +50,13 @@ from the same commit. An internal batch-tools export labelled v1.0.4 (18 Decembe
     motion with each beat. On recordings with almost no motion it can add error.
   - Recordings conditioned in v1.0.3 or earlier with motion correction on should
     be conditioned again.
-- **Camera row noise (*results*, some recordings):** rows beside a gap in the
-  correction are now left alone. Where the heart leaves too little background
-  beside some rows, those rows are skipped, and the first rows corrected next to
-  them could pick up scattered light and show as a horizontal line in the maps
-  (one rat voltage recording: +2.7 ms in APD80 on two rows). Recordings with no
-  skipped tissue rows are unchanged.
+- **Camera row noise (*results*, slightly, in every recording where the step
+  runs):** light scattered from the heart is now taken out column by column before
+  each row's offset is estimated. Before, where the usable background changed
+  from one row to the next, a little scattered light was subtracted from the
+  tissue and showed as a horizontal line in the maps (one rat recording: APD80
+  +2.7 ms on two rows, CaTD80 +1.2 ms on one). A background pixel now counts only
+  if there is background above and below it in its column.
 
 **Changes since v1.0.3, batch tools** (`batch_extraction_helper/`)
 
