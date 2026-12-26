@@ -35,8 +35,9 @@ function build_windows(version, outDir, varargin)
 %     3. Builds CADENCE.exe with the six helper folders listed explicitly as
 %        additional files. The automatic dependency scan missed
 %        GSDconverter_BVW (Data Conversion's .gsd reader) on Windows, so
-%        nothing is left to the scan. The v1.0.3 macOS build bundles the same
-%        six folders.
+%        nothing is left to the scan. The macOS build bundles the same six
+%        folders. runtime_anchor.m keeps the Runtime add-ons those of v1.0.3
+%        (this needs the Computer Vision Toolbox on the build computer).
 %     4. Packages CADENCE_Installer_Windows.exe (MATLAB Runtime downloaded at
 %        install time). The name matches the release notes and README.
 %     5. Prints the build-log checks, compares the required Runtime products
@@ -112,7 +113,8 @@ function build_windows(version, outDir, varargin)
     end
     exeIcon = fullfile(src, 'assets', 'cadence_icon_map_1024.png');
     extra   = [{fullfile(src, 'Logo_v3.png'), fullfile(src, 'Sidebar.png'), ...
-                fullfile(src, 'assets', 'cadence_icon_illustrator.png')}, ...
+                fullfile(src, 'assets', 'cadence_icon_illustrator.png'), ...
+                fullfile(src, 'packaging', 'runtime_anchor.m')}, ...
                fullfile(src, helpers)];
     here = pwd;  back = onCleanup(@() cd(here));
     cd(src);                                                % bundle paths relative to the source root

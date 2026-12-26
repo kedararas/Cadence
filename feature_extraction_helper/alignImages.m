@@ -20,9 +20,8 @@ function [movingReg, tform] = alignImages(moving, fixed, varargin)
 %     'Method'      'intensity' (default; the only method)
 %                   Kept so existing calls that pass it still work. The
 %                   SURF feature-based method was removed in v1.0.4: no app
-%                   called it, cardiac OM texture gives few reliable
-%                   keypoints, and it made the compiled app require the
-%                   Computer Vision Toolbox runtime add-on.
+%                   called it, and cardiac OM texture gives few reliable
+%                   keypoints.
 %     'Transform'   'rigid' (default) | 'similarity' | 'affine'
 %                   Rigid = translation + rotation only. Correct for
 %                   dual cameras with the same optics. Use 'similarity'

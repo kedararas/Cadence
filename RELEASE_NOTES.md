@@ -118,9 +118,9 @@ from the same commit. An internal batch-tools export labelled v1.0.4 (18 Decembe
   apps.
 - **APD spatial dispersion:** a new medians column, `apd_disp_v`. It was
   already computed by the substrate analysis but never exported.
-- **alignImages:** the unused SURF method is removed, so the Computer Vision
-  Toolbox is no longer pulled into builds. The intensity method the app uses
-  is unchanged.
+- **alignImages:** the unused SURF method is removed. The intensity method the
+  app uses is unchanged. The compiled app needs the same MATLAB Runtime
+  components as v1.0.3, so a Runtime installed for v1.0.3 still works.
 - **Packaging:** `export_source.sh --version` labels an internal export
   without changing `CITATION.cff`. The Windows build compiles from the
   release tag.
