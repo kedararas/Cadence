@@ -29,10 +29,12 @@ keywords:
   - rotor dynamics
   - MATLAB
 # --- Software archive DOI (the CODE itself) ---
-# Concept DOI (always the latest version). The v1.0.4 version DOI is added here
-# once Zenodo has archived the release.
-doi: "10.5281/zenodo.22802984"
+# Version DOI: this specific v1.0.4 archive (Zenodo record created 2026-12-27).
+doi: "10.5281/zenodo.25696406"
 identifiers:
+  - type: doi
+    value: "10.5281/zenodo.25696406"
+    description: "Archived software release (v1.0.4)"
   - type: doi
     value: "10.5281/zenodo.25020338"
     description: "Archived software release (v1.0.3)"

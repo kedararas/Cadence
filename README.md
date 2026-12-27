@@ -170,6 +170,7 @@ Aras K, Pandey S, Adelakun A, Minnella E, Lichtenberger A, Qadus N, Barnhart L. 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.22802984.svg)](https://doi.org/10.5281/zenodo.22802984)
 
 - **All versions:** [10.5281/zenodo.22802984](https://doi.org/10.5281/zenodo.22802984) — always resolves to the latest release
+- **v1.0.4:** [10.5281/zenodo.25696406](https://doi.org/10.5281/zenodo.25696406)
 - **v1.0.3:** [10.5281/zenodo.25020338](https://doi.org/10.5281/zenodo.25020338)
 - **v1.0.1:** [10.5281/zenodo.23067078](https://doi.org/10.5281/zenodo.23067078)
 - **v1.0.0:** [10.5281/zenodo.22802985](https://doi.org/10.5281/zenodo.22802985)
