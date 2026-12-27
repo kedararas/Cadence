@@ -1,4 +1,4 @@
-function fig = cadence_draw_masks(raw_root, processed_root, varargin)
+function varargout = cadence_draw_masks(raw_root, processed_root, varargin)
 %CADENCE_DRAW_MASKS  Draw one tissue mask per experiment and camera, before the batch runs.
 %
 %   cadence_draw_masks(raw_root)                     masks in <raw_root>_processed/masks
@@ -191,7 +191,8 @@ function fig = cadence_draw_masks(raw_root, processed_root, varargin)
 
     refreshList();
     nextOpen();
-    if nargout == 0, clear fig; end
+    % fig is shared with the callbacks below: never clear it, only return it if asked
+    if nargout > 0, varargout{1} = fig; end
 
     % ======================================================================
     function b = btn(label, x, yy, cb)
