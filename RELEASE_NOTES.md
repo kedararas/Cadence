@@ -43,6 +43,8 @@ from the same app code. An internal batch-tools export labelled v1.0.4 (18 Decem
     - new order, SciMedia-format frames without the background: 111 / 128
     - this release, SciMedia-format frames: 5 / 105. Large errors remain in some
       pixels.
+    - for comparison, the exact added motion undone: 3 / 89, so most of the
+      remaining large errors do not come from the tracking.
   - **Frame edges:** pixels moved in from outside the frame take the nearest edge
     value instead of 0.
   - In the app, motion correction is still **off by default**, and with it off this change
